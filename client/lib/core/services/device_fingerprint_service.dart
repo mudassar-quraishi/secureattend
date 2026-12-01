@@ -71,6 +71,16 @@ class DeviceFingerprintService {
     return {'platform': 'unknown'};
   }
 
+  static Future<String> _getOrCreateInstallId() async {
+    const keyId = 'device_install_id';
+    var id = await _storage.read(key: keyId);
+    if (id == null || id.isEmpty) {
+      id = const Uuid().v4();
+      await _storage.write(key: keyId, value: id);
+    }
+    return id;
+  }
+
   static Future<String> _compute() async {
     String raw;
     try {
@@ -83,30 +93,36 @@ class DeviceFingerprintService {
           await _storage.write(key: keyId, value: id);
         }
         raw = 'web:$id';
-      } else if (Platform.isAndroid) {
-        final info = await _deviceInfo.androidInfo;
-        raw = [
-          info.id, // android_id equivalent
-          info.model,
-          info.brand,
-          info.hardware,
-          info.fingerprint,
-        ].join(':');
-      } else if (Platform.isIOS) {
-        final info = await _deviceInfo.iosInfo;
-        raw = [
-          info.identifierForVendor ?? '',
-          info.model,
-          info.systemName,
-        ].join(':');
-      } else if (Platform.isWindows) {
-        final info = await _deviceInfo.windowsInfo;
-        raw = [
-          info.deviceId,
-          info.computerName,
-        ].join(':');
       } else {
-        raw = const Uuid().v4();
+        final installId = await _getOrCreateInstallId();
+        if (Platform.isAndroid) {
+          final info = await _deviceInfo.androidInfo;
+          raw = [
+            info.id,
+            info.model,
+            info.brand,
+            info.hardware,
+            info.fingerprint,
+            installId,
+          ].join(':');
+        } else if (Platform.isIOS) {
+          final info = await _deviceInfo.iosInfo;
+          raw = [
+            info.identifierForVendor ?? '',
+            info.model,
+            info.systemName,
+            installId,
+          ].join(':');
+        } else if (Platform.isWindows) {
+          final info = await _deviceInfo.windowsInfo;
+          raw = [
+            info.deviceId,
+            info.computerName,
+            installId,
+          ].join(':');
+        } else {
+          raw = installId;
+        }
       }
     } catch (_) {
       raw = const Uuid().v4();

@@ -89,6 +89,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
           role: currentRole ?? me['role'] as String?,
           branch: currentBranch,
         );
+      } on DioException catch (e) {
+        if (e.response?.statusCode == 401 || e.response?.statusCode == 403) {
+          await logout();
+        }
       } catch (_) {}
     }
   }

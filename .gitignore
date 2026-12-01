@@ -1,9 +1,12 @@
 # Gradle & Java
 .gradle/
 **/.gradle/
+.kotlin/
+**/.kotlin/
 build/
 **/build/
 !src/**/build/
+backend/bin/
 *.class
 *.jar
 !gradle/wrapper/*.jar
@@ -13,8 +16,20 @@ build/
 *.zip
 *.tar.gz
 *.rar
+*.hprof
+hs_err_pid*
+replay_pid*
 
-# H2 Database files
+# Android / Mobile build & signing artifacts
+client/android/key.properties
+client/android/local.properties
+*.jks
+*.keystore
+*.apk
+*.aab
+*.ipa
+
+# H2 / Local Database files
 backend/data/
 *.mv.db
 *.lock.db
@@ -29,10 +44,15 @@ __pycache__/
 .Python
 env/
 venv/
+.venv/
 **/venv/
+**/.venv/
 ENV/
 .pytest_cache/
-**/models/*.onnx
+.coverage
+htmlcov/
+*.onnx
+.insightface/
 
 # Flutter & Dart
 .dart_tool/
@@ -42,8 +62,20 @@ ENV/
 .packages
 client/build/
 client/.dart_tool/
+coverage/
 
-# IDE & Editor
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Tunnel, logs & local Windows helpers
+tunnel-urls.txt
+*.bat
+*.log
+*.tmp
+
+# IDE & OS
 .idea/
 .vscode/
 *.swp
@@ -51,6 +83,3 @@ client/.dart_tool/
 *~
 .DS_Store
 Thumbs.db
-.env
-*.bat
-*.log

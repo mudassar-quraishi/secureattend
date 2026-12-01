@@ -7,7 +7,13 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Secureattend</string>
+	<string>SecureAttend</string>
+	<key>NSCameraUsageDescription</key>
+	<string>SecureAttend needs camera access to scan classroom QR codes and verify student face identity.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>SecureAttend needs location access while scanning attendance to verify you are within the classroom geofence.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>SecureAttend needs photo access to process captured face frames for enrollment and attendance verification.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

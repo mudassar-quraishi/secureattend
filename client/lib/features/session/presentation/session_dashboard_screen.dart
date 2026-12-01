@@ -514,6 +514,8 @@ class _AttendanceRosterModalState extends ConsumerState<_AttendanceRosterModal> 
             if (mounted) setState(() => _isLive = false);
           },
           connectionTimeout: const Duration(seconds: 5),
+          heartbeatIncoming: const Duration(seconds: 15),
+          heartbeatOutgoing: const Duration(seconds: 15),
           stompConnectHeaders: {
             if (token != null) 'Authorization': 'Bearer $token',
           },

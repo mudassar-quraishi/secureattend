@@ -1,0 +1,17 @@
+{$DOMAIN_NAME} {
+	encode gzip zstd
+
+	@backend path /api/* /ws* /actuator/health*
+	handle @backend {
+		reverse_proxy backend:8080 {
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-Host {host}
+		}
+	}
+
+	handle {
+		root * /srv/web
+		try_files {path} /index.html
+		file_server
+	}
+}

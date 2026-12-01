@@ -1,7 +1,7 @@
 """Pydantic schemas for ML service request/response models."""
 
-from pydantic import BaseModel, Field
 from typing import List, Optional
+from pydantic import BaseModel, Field
 
 
 class EmbeddingResponse(BaseModel):
@@ -31,12 +31,20 @@ class ScanFeatures(BaseModel):
     location_lat: float
     location_lon: float
     face_similarity: float = Field(default=0.0)
+    timestamp_epoch: Optional[float] = Field(
+        default=None,
+        description="Optional Unix epoch seconds for travel velocity calculation",
+    )
 
 
 class AnomalyRequest(BaseModel):
     """Request for anomaly scoring."""
     student_id: str
     scan_features: ScanFeatures
+    history: Optional[List[ScanFeatures]] = Field(
+        default=None,
+        description="Persisted verified historical scan features supplied by backend",
+    )
 
 
 class AnomalyResponse(BaseModel):

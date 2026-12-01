@@ -138,6 +138,8 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
           },
           connectionTimeout: const Duration(seconds: 5),
           reconnectDelay: const Duration(seconds: 10),
+          heartbeatIncoming: const Duration(seconds: 15),
+          heartbeatOutgoing: const Duration(seconds: 15),
           stompConnectHeaders: {
             if (token != null) 'Authorization': 'Bearer $token',
           },

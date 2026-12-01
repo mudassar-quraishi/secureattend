@@ -1,0 +1,17 @@
+{
+  "navigationFallback": {
+    "rewrite": "/index.html",
+    "exclude": [
+      "/assets/*",
+      "/icons/*",
+      "/canvaskit/*",
+      "/*.js",
+      "/*.mjs",
+      "/*.json",
+      "/*.png",
+      "/*.ico",
+      "/*.css",
+      "/*.wasm"
+    ]
+  }
+}

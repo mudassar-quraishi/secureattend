@@ -3,6 +3,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+const String allowedEmailDomain = String.fromEnvironment(
+  'ALLOWED_EMAIL_DOMAIN',
+  defaultValue: '@kiet.edu',
+);
+
 String get defaultBaseUrl {
   const envUrl = String.fromEnvironment('API_BASE_URL');
   if (envUrl.isNotEmpty) return envUrl;
@@ -11,7 +16,7 @@ String get defaultBaseUrl {
     if (host == 'localhost' || host == '127.0.0.1') {
       return 'http://$host:8080/api';
     }
-    return 'https://thin-off-seen-consultancy.trycloudflare.com/api';
+    return '${Uri.base.origin}/api';
   }
   return 'http://localhost:8080/api';
 }
@@ -24,7 +29,9 @@ String get defaultWsUrl {
     if (host == 'localhost' || host == '127.0.0.1') {
       return 'ws://$host:8080/ws';
     }
-    return 'wss://thin-off-seen-consultancy.trycloudflare.com/ws';
+    final wsScheme = Uri.base.scheme == 'https' ? 'wss' : 'ws';
+    final portSuffix = Uri.base.hasPort ? ':${Uri.base.port}' : '';
+    return '$wsScheme://$host$portSuffix/ws';
   }
   return 'ws://localhost:8080/ws';
 }
@@ -40,12 +47,13 @@ final secureStorageProvider = Provider<FlutterSecureStorage>((ref) {
 class ApiClient {
   late final Dio _dio;
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  Future<bool>? _refreshInFlight;
 
   ApiClient() {
     _dio = Dio(BaseOptions(
       baseUrl: defaultBaseUrl,
-      connectTimeout: const Duration(seconds: 10),
-      receiveTimeout: const Duration(seconds: 30),
+      connectTimeout: const Duration(seconds: 15),
+      receiveTimeout: const Duration(seconds: 45),
       headers: {'Content-Type': 'application/json'},
     ));
 
@@ -58,17 +66,29 @@ class ApiClient {
         handler.next(options);
       },
       onError: (error, handler) async {
-        if (error.response?.statusCode == 401 || error.response?.statusCode == 403) {
-          // Try to refresh token
+        final statusCode = error.response?.statusCode;
+        final opts = error.requestOptions;
+        final isAuthEndpoint = opts.path.startsWith('/auth/login') ||
+            opts.path.startsWith('/auth/register') ||
+            opts.path.startsWith('/auth/refresh');
+        final alreadyRetried = opts.extra['_retried'] == true;
+
+        if (statusCode == 401 && !isAuthEndpoint && !alreadyRetried) {
           final refreshed = await _refreshToken();
           if (refreshed) {
-            // Retry the failed request
-            final opts = error.requestOptions;
+            opts.extra['_retried'] = true;
             final token = await _storage.read(key: 'access_token');
             opts.headers['Authorization'] = 'Bearer $token';
-            final response = await _dio.fetch(opts);
-            handler.resolve(response);
-            return;
+            try {
+              final response = await _dio.fetch(opts);
+              handler.resolve(response);
+              return;
+            } catch (retryError) {
+              if (retryError is DioException) {
+                handler.next(retryError);
+                return;
+              }
+            }
           }
         }
         handler.next(error);
@@ -78,7 +98,17 @@ class ApiClient {
 
   Dio get dio => _dio;
 
-  Future<bool> _refreshToken() async {
+  Future<bool> _refreshToken() {
+    if (_refreshInFlight != null) {
+      return _refreshInFlight!;
+    }
+    _refreshInFlight = _performTokenRefresh().whenComplete(() {
+      _refreshInFlight = null;
+    });
+    return _refreshInFlight!;
+  }
+
+  Future<bool> _performTokenRefresh() async {
     try {
       final refreshToken = await _storage.read(key: 'refresh_token');
       if (refreshToken == null) return false;
@@ -92,6 +122,7 @@ class ApiClient {
       await _storage.write(key: 'access_token', value: newAccessToken);
       return true;
     } catch (_) {
+      await logout();
       return false;
     }
   }

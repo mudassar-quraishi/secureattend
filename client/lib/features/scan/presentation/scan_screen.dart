@@ -34,6 +34,9 @@ enum _ScanPhase {
 }
 
 class _ScanScreenState extends ConsumerState<ScanScreen> {
+  static const bool _allowManualQrFallback =
+      kDebugMode || bool.fromEnvironment('ALLOW_MANUAL_QR', defaultValue: false);
+
   _ScanPhase _phase = _ScanPhase.idle;
   Map<String, dynamic>? _verificationResult;
   String? _errorMessage;
@@ -82,6 +85,22 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   void _disposeScannerController() {
     _mobileScannerController?.dispose();
     _mobileScannerController = null;
+  }
+
+  Future<void> _releaseScannerController() async {
+    final controller = _mobileScannerController;
+    _mobileScannerController = null;
+    if (controller == null) return;
+    try {
+      await controller.stop();
+    } catch (_) {}
+    try {
+      controller.dispose();
+    } catch (_) {}
+    if (!kIsWeb) {
+      // Allow Android CameraX / iOS AVCaptureSession to fully release camera hardware before opening selfie camera
+      await Future.delayed(const Duration(milliseconds: 300));
+    }
   }
 
   void _startLocationStream() {
@@ -523,12 +542,14 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
               icon: const Icon(Icons.close),
               label: const Text('Cancel'),
             ),
-            const SizedBox(width: 12),
-            TextButton.icon(
-              onPressed: _showManualTokenDialog,
-              icon: const Icon(Icons.keyboard_alt_outlined),
-              label: const Text('Manual Entry'),
-            ),
+            if (_allowManualQrFallback) ...[
+              const SizedBox(width: 12),
+              TextButton.icon(
+                onPressed: _showManualTokenDialog,
+                icon: const Icon(Icons.keyboard_alt_outlined),
+                label: const Text('Manual Entry'),
+              ),
+            ],
           ],
         ),
       ],
@@ -599,12 +620,14 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                 icon: const Icon(Icons.refresh, size: 18),
                 label: const Text('Retry Camera'),
               ),
-            const SizedBox(height: 12),
-            TextButton.icon(
-              onPressed: _showManualTokenDialog,
-              icon: const Icon(Icons.keyboard, size: 16, color: Colors.white70),
-              label: const Text('Enter Token Manually', style: TextStyle(color: Colors.white70)),
-            ),
+            if (_allowManualQrFallback) ...[
+              const SizedBox(height: 12),
+              TextButton.icon(
+                onPressed: _showManualTokenDialog,
+                icon: const Icon(Icons.keyboard, size: 16, color: Colors.white70),
+                label: const Text('Enter Token Manually', style: TextStyle(color: Colors.white70)),
+              ),
+            ],
           ],
         ),
       ),
@@ -710,9 +733,37 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
       }
     });
 
-    // If camera failed, show manual text input fallback
+    // If camera failed, show manual text input only in debug/explicit fallback mode
     if (_webQrCameraFailed) {
-      return _buildWebQrTextFallback();
+      if (_allowManualQrFallback) {
+        return _buildWebQrTextFallback();
+      }
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.no_photography_rounded, size: 64, color: AppTheme.errorColor),
+            const SizedBox(height: 16),
+            const Text('Camera access is required to scan QR codes', style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            Text(
+              'Please allow camera permissions in your browser settings and try again.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: () => setState(() { _webQrCameraFailed = false; _webQrCompleter = null; }),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Retry Camera'),
+            ),
+            TextButton(
+              onPressed: () => setState(() { _phase = _ScanPhase.idle; _webQrCameraFailed = false; _webQrCompleter = null; }),
+              child: const Text('Cancel'),
+            ),
+          ],
+        ),
+      );
     }
 
     // While JS overlay is active, show a simple waiting screen inside Flutter
@@ -1021,11 +1072,13 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     });
   }
 
-  void _onQrScanned(String token) {
+  Future<void> _onQrScanned(String token) async {
+    if (_phase != _ScanPhase.scanning) return;
     _qrToken = token;
-    _disposeScannerController();
     setState(() => _phase = _ScanPhase.capturing);
-    _captureSelfieAndLocation();
+    await _releaseScannerController();
+    if (!mounted) return;
+    await _captureSelfieAndLocation();
   }
 
   Future<void> _captureSelfieAndLocation() async {

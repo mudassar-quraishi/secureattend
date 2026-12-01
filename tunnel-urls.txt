@@ -1,5 +1,0 @@
-SecureAttend Public URLs - 10/27/2026 10:51:27
-=====================================
-App URL (Share this!): https://laptop-displayed-drainage-initiatives.trycloudflare.com
-Backend API URL      : https://hiking-know-atom-paintball.trycloudflare.com/api
-WebSocket URL        : wss://hiking-know-atom-paintball.trycloudflare.com/ws

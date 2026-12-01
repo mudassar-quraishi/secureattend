@@ -810,15 +810,19 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                       controller: emailController,
                       keyboardType: TextInputType.emailAddress,
                       decoration: InputDecoration(
-                        labelText: !isAdmin ? 'College Email (@kiet.edu)' : 'Email Address',
+                        labelText: (!isAdmin && allowedEmailDomain.isNotEmpty)
+                            ? 'College Email ($allowedEmailDomain)'
+                            : 'Email Address',
                         prefixIcon: const Icon(Icons.email_outlined),
                       ),
                       validator: (v) {
                         final val = v?.trim().toLowerCase() ?? '';
                         if (val.isEmpty) return 'Email is required';
                         if (!val.contains('@')) return 'Enter a valid email';
-                        if (!isAdmin && !val.endsWith('@kiet.edu')) {
-                          return 'Email must end with @kiet.edu';
+                        if (!isAdmin &&
+                            allowedEmailDomain.isNotEmpty &&
+                            !val.endsWith(allowedEmailDomain.toLowerCase())) {
+                          return 'Email must end with $allowedEmailDomain';
                         }
                         return null;
                       },
@@ -1190,17 +1194,25 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen>
                         controller: emailController,
                         keyboardType: TextInputType.emailAddress,
                         decoration: InputDecoration(
-                          labelText: !isAdmin ? 'College Email (@kiet.edu)' : 'Email Address',
-                          hintText: !isAdmin ? 'name@kiet.edu' : 'admin@example.com',
+                          labelText: (!isAdmin && allowedEmailDomain.isNotEmpty)
+                              ? 'College Email ($allowedEmailDomain)'
+                              : 'Email Address',
+                          hintText: (!isAdmin && allowedEmailDomain.isNotEmpty)
+                              ? 'name$allowedEmailDomain'
+                              : 'admin@example.com',
                           prefixIcon: const Icon(Icons.email_outlined),
-                          helperText: !isAdmin ? 'Must end with @kiet.edu' : null,
+                          helperText: (!isAdmin && allowedEmailDomain.isNotEmpty)
+                              ? 'Must end with $allowedEmailDomain'
+                              : null,
                         ),
                         validator: (v) {
                           final val = v?.trim().toLowerCase() ?? '';
                           if (val.isEmpty) return 'Email is required';
                           if (!val.contains('@')) return 'Enter a valid email';
-                          if (!isAdmin && !val.endsWith('@kiet.edu')) {
-                            return 'Email must end with @kiet.edu';
+                          if (!isAdmin &&
+                              allowedEmailDomain.isNotEmpty &&
+                              !val.endsWith(allowedEmailDomain.toLowerCase())) {
+                            return 'Email must end with $allowedEmailDomain';
                           }
                           return null;
                         },

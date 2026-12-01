@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../providers/auth_provider.dart';
+import '../../../core/api/api_client.dart';
 import '../../../core/theme/app_theme.dart';
 
 class RegisterScreen extends ConsumerStatefulWidget {
@@ -247,24 +248,26 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    // College Email
+                    // Email
                     TextFormField(
                       controller: _emailController,
                       keyboardType: TextInputType.emailAddress,
                       decoration: InputDecoration(
-                        labelText: isStudent ? 'Student Email (@kiet.edu)' : 'Faculty Email (@kiet.edu)',
-                        hintText: 'name@kiet.edu',
+                        labelText: allowedEmailDomain.isNotEmpty
+                            ? (isStudent ? 'Student Email ($allowedEmailDomain)' : 'Faculty Email ($allowedEmailDomain)')
+                            : (isStudent ? 'Student Email' : 'Faculty Email'),
+                        hintText: allowedEmailDomain.isNotEmpty ? 'name$allowedEmailDomain' : 'name@institution.edu',
                         prefixIcon: const Icon(Icons.email_outlined),
-                        helperText: 'Must end with @kiet.edu',
+                        helperText: allowedEmailDomain.isNotEmpty ? 'Must end with $allowedEmailDomain' : null,
                       ),
                       validator: (v) {
                         final val = v?.trim().toLowerCase() ?? '';
                         if (val.isEmpty) return 'Email is required';
-                        if (!val.endsWith('@kiet.edu')) {
-                          return 'Email must end with @kiet.edu';
-                        }
                         if (!val.contains('@') || val.indexOf('@') == 0) {
                           return 'Enter a valid email address';
+                        }
+                        if (allowedEmailDomain.isNotEmpty && !val.endsWith(allowedEmailDomain.toLowerCase())) {
+                          return 'Email must end with $allowedEmailDomain';
                         }
                         return null;
                       },

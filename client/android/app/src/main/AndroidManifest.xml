@@ -23,9 +23,7 @@
         android:label="SecureAttend"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:usesCleartextTraffic="true">
-        <!-- usesCleartextTraffic=true allows HTTP to localhost during dev.
-             Remove or set to false when deploying with HTTPS. -->
+        android:usesCleartextTraffic="${usesCleartextTraffic}">
 
         <activity
             android:name=".MainActivity"
