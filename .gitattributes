@@ -1,0 +1,7 @@
+# Normalize line endings across Windows, macOS, and Linux (CI & Docker)
+* text=auto
+*.sh text eol=lf
+**/gradlew text eol=lf
+gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary

@@ -9,7 +9,7 @@ build/
 backend/bin/
 *.class
 *.jar
-!gradle/wrapper/*.jar
+!backend/gradle/wrapper/*.jar
 *.war
 *.nar
 *.ear
@@ -72,6 +72,7 @@ coverage/
 # Tunnel, logs & local Windows helpers
 tunnel-urls.txt
 *.bat
+!backend/gradlew.bat
 *.log
 *.tmp
 
