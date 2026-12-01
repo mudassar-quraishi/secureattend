@@ -73,6 +73,7 @@ coverage/
 tunnel-urls.txt
 *.bat
 !backend/gradlew.bat
+*.ps1
 *.log
 *.tmp
 
