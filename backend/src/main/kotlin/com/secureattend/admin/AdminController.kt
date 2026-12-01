@@ -434,11 +434,12 @@ class AdminController(
         var alreadyEnrolled = 0
 
         branchStudents.forEach { student ->
-            if (enrolledStudentIds.contains(student.id!!)) {
+            val studentId = student.id!!
+            if (enrolledStudentIds.contains(studentId)) {
                 alreadyEnrolled++
             } else {
                 courseEnrollmentRepository.save(
-                    CourseEnrollment(id = CourseEnrollmentId(student.id!!, courseId))
+                    CourseEnrollment(id = CourseEnrollmentId(studentId, courseId))
                 )
                 enrolled++
             }
@@ -715,7 +716,7 @@ class AdminController(
 
     private fun Course.toResponse(): CourseResponse {
         val faculty = facultyId?.let { userRepository.findById(it).orElse(null) }
-        val enrolledCount = if (id != null) courseEnrollmentRepository.countByIdCourseId(id!!) else 0L
+        val enrolledCount = id?.let { courseEnrollmentRepository.countByIdCourseId(it) } ?: 0L
         return CourseResponse(
             id = id!!,
             code = code,

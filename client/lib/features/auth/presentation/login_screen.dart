@@ -132,12 +132,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               ),
                             ),
                             const SizedBox(width: 8),
-                            const Text(
-                              'Zero-Knowledge Biometrics Active',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.textObsidian,
+                            const Flexible(
+                              child: Text(
+                                'Zero-Knowledge Biometrics Active',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.textObsidian,
+                                ),
                               ),
                             ),
                           ],

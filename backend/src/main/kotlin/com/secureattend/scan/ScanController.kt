@@ -74,9 +74,10 @@ class ScanController(
         return scans.sortedByDescending { it.submittedAt }.map { scan ->
             val session = sessionRepository.findById(scan.sessionId).orElse(null)
             val course = session?.let { courseRepository.findById(it.courseId).orElse(null) }
-            val layerResults = scanLayerResultRepository.findByScanId(scan.id!!)
+            val scanId = scan.id!!
+            val layerResults = scanLayerResultRepository.findByScanId(scanId)
             mapOf(
-                "scanId" to scan.id!!,
+                "scanId" to scanId,
                 "sessionId" to scan.sessionId,
                 "courseCode" to (course?.code ?: "Unknown"),
                 "courseName" to (course?.name ?: "Unknown"),
