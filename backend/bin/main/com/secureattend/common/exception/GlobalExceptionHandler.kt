@@ -7,6 +7,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.context.request.WebRequest
+import org.springframework.web.multipart.MaxUploadSizeExceededException
 import java.time.Instant
 
 @RestControllerAdvice
@@ -61,6 +62,24 @@ class GlobalExceptionHandler {
             )
     }
 
+    @ExceptionHandler(MaxUploadSizeExceededException::class)
+    fun handleMaxUploadSize(
+        ex: MaxUploadSizeExceededException,
+        request: WebRequest
+    ): ResponseEntity<ErrorResponse> {
+        log.warn("Rejected oversized upload: {}", ex.message)
+        return ResponseEntity
+            .status(HttpStatus.PAYLOAD_TOO_LARGE)
+            .body(
+                ErrorResponse(
+                    error = "PAYLOAD_TOO_LARGE",
+                    message = "Uploaded file exceeds maximum allowed size",
+                    status = 413,
+                    path = request.getDescription(false).removePrefix("uri=")
+                )
+            )
+    }
+
     @ExceptionHandler(Exception::class)
     fun handleGeneric(
         ex: Exception,
@@ -72,7 +91,7 @@ class GlobalExceptionHandler {
             .body(
                 ErrorResponse(
                     error = "INTERNAL_ERROR",
-                    message = "${ex::class.qualifiedName}: ${ex.message}",
+                    message = "An unexpected internal error occurred",
                     status = 500,
                     path = request.getDescription(false).removePrefix("uri=")
                 )

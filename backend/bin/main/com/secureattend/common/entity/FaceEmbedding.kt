@@ -14,7 +14,6 @@ data class FaceEmbedding(
     @Column(name = "student_id", nullable = false, unique = true)
     val studentId: UUID,
 
-    @Lob
     @Column(nullable = false, columnDefinition = "bytea")
     val embedding: ByteArray,
 

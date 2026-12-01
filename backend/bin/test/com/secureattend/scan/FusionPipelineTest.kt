@@ -1,10 +1,12 @@
 package com.secureattend.scan
 
+import com.secureattend.common.entity.AnomalyScanFeature
 import com.secureattend.common.entity.DeviceRegistration
 import com.secureattend.common.entity.FaceEmbedding
 import com.secureattend.common.entity.ScanStatus
 import com.secureattend.common.entity.Session
 import com.secureattend.common.entity.SessionStatus
+import com.secureattend.common.repository.AnomalyScanFeatureRepository
 import com.secureattend.common.repository.DeviceRegistrationRepository
 import com.secureattend.common.repository.FaceEmbeddingRepository
 import com.secureattend.config.SecureAttendProperties
@@ -26,6 +28,7 @@ class FusionPipelineTest {
     private val qrTokenService = mockk<QrTokenService>()
     private val deviceRegistrationRepository = mockk<DeviceRegistrationRepository>()
     private val faceEmbeddingRepository = mockk<FaceEmbeddingRepository>()
+    private val anomalyScanFeatureRepository = mockk<AnomalyScanFeatureRepository>()
     private val props = SecureAttendProperties()
 
     private val studentId = UUID.randomUUID()
@@ -67,7 +70,30 @@ class FusionPipelineTest {
             studentId = studentId,
             embedding = dummyEmbedding
         )
+
+        // Mock persisted verified PRESENT anomaly history
+        every { anomalyScanFeatureRepository.findRecentVerifiedFeatures(studentId, any()) } returns listOf(
+            AnomalyScanFeature(
+                scanId = UUID.randomUUID(),
+                studentId = studentId,
+                timeOfDay = 9.0,
+                dayOfWeek = 1,
+                locationLat = centerLat,
+                locationLon = centerLon,
+                faceSimilarity = 0.89,
+                anomalyScore = 0.08
+            )
+        )
     }
+
+    private fun createPipeline(webClient: WebClient) = FusionPipeline(
+        qrTokenService,
+        deviceRegistrationRepository,
+        faceEmbeddingRepository,
+        anomalyScanFeatureRepository,
+        webClient,
+        props
+    )
 
     private fun createWebClient(
         faceMatch: Boolean = true,
@@ -121,7 +147,7 @@ class FusionPipelineTest {
         every { qrTokenService.validateToken("valid-token", studentId) } returns sessionId
 
         val webClient = createWebClient(faceMatch = true, similarity = 0.90, liveness = true, anomalyScore = 0.05)
-        val pipeline = FusionPipeline(qrTokenService, deviceRegistrationRepository, faceEmbeddingRepository, webClient, props)
+        val pipeline = createPipeline(webClient)
 
         val input = ScanInput(
             studentId = studentId,
@@ -138,6 +164,8 @@ class FusionPipelineTest {
         assertEquals(5, result.layerResults.size)
         assertTrue(result.layerResults.all { it.passed })
         assertNull(result.flaggedReason)
+        assertNotNull(result.recordedFeatures)
+        assertEquals(0.05, result.recordedFeatures?.anomalyScore)
     }
 
     @Test
@@ -145,7 +173,7 @@ class FusionPipelineTest {
         every { qrTokenService.validateToken("expired-token", studentId) } returns null
 
         val webClient = createWebClient()
-        val pipeline = FusionPipeline(qrTokenService, deviceRegistrationRepository, faceEmbeddingRepository, webClient, props)
+        val pipeline = createPipeline(webClient)
 
         val input = ScanInput(
             studentId = studentId,
@@ -169,7 +197,7 @@ class FusionPipelineTest {
         every { qrTokenService.validateToken("valid-token", studentId) } returns sessionId
 
         val webClient = createWebClient()
-        val pipeline = FusionPipeline(qrTokenService, deviceRegistrationRepository, faceEmbeddingRepository, webClient, props)
+        val pipeline = createPipeline(webClient)
 
         val input = ScanInput(
             studentId = studentId,
@@ -193,7 +221,7 @@ class FusionPipelineTest {
         every { qrTokenService.validateToken("valid-token", studentId) } returns sessionId
 
         val webClient = createWebClient()
-        val pipeline = FusionPipeline(qrTokenService, deviceRegistrationRepository, faceEmbeddingRepository, webClient, props)
+        val pipeline = createPipeline(webClient)
 
         // Lat/Lon 0.1 degree away is approximately 11 kilometers away (outside 100m radius)
         val outsideLat = centerLat + 0.1
@@ -223,7 +251,7 @@ class FusionPipelineTest {
 
         // Face similarity 0.35 is below default 0.55 threshold
         val webClient = createWebClient(faceMatch = false, similarity = 0.35, liveness = true)
-        val pipeline = FusionPipeline(qrTokenService, deviceRegistrationRepository, faceEmbeddingRepository, webClient, props)
+        val pipeline = createPipeline(webClient)
 
         val input = ScanInput(
             studentId = studentId,
@@ -247,7 +275,7 @@ class FusionPipelineTest {
 
         // Anomaly score 0.95 is above 0.70 threshold
         val webClient = createWebClient(faceMatch = true, similarity = 0.88, liveness = true, anomalyScore = 0.95)
-        val pipeline = FusionPipeline(qrTokenService, deviceRegistrationRepository, faceEmbeddingRepository, webClient, props)
+        val pipeline = createPipeline(webClient)
 
         val input = ScanInput(
             studentId = studentId,
@@ -269,7 +297,7 @@ class FusionPipelineTest {
         every { qrTokenService.validateToken("valid-token", studentId) } returns sessionId
 
         val webClient = createWebClient(shouldFail = true)
-        val pipeline = FusionPipeline(qrTokenService, deviceRegistrationRepository, faceEmbeddingRepository, webClient, props)
+        val pipeline = createPipeline(webClient)
 
         val input = ScanInput(
             studentId = studentId,

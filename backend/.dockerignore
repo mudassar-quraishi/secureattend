@@ -1,0 +1,8 @@
+.gradle/
+build/
+bin/
+data/
+*.mv.db
+*.trace.db
+*.lock.db
+*.log

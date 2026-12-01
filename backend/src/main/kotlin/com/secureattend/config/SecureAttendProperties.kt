@@ -10,7 +10,12 @@ data class SecureAttendProperties(
     val geofence: GeofenceProperties = GeofenceProperties(),
     val face: FaceProperties = FaceProperties(),
     val anomaly: AnomalyProperties = AnomalyProperties(),
-    val admin: AdminProperties = AdminProperties()
+    val admin: AdminProperties = AdminProperties(),
+    val cors: CorsProperties = CorsProperties(),
+    val auth: AuthProperties = AuthProperties(),
+    val bootstrap: BootstrapProperties = BootstrapProperties(),
+    val enrollment: EnrollmentProperties = EnrollmentProperties(),
+    val storage: StorageProperties = StorageProperties()
 )
 
 data class JwtProperties(
@@ -26,7 +31,8 @@ data class QrProperties(
 
 data class MlServiceProperties(
     val baseUrl: String = "http://localhost:8000",
-    val timeoutSeconds: Long = 5
+    val timeoutSeconds: Long = 20,
+    val apiKey: String = "dev-internal-ml-key-change-in-prod"
 )
 
 data class GeofenceProperties(
@@ -38,10 +44,41 @@ data class FaceProperties(
 )
 
 data class AnomalyProperties(
-    val flagThreshold: Double = 0.7
+    val flagThreshold: Double = 0.7,
+    val timezone: String = "Asia/Kolkata"
 )
 
 data class AdminProperties(
     val bootstrapEmail: String = "",
     val bootstrapPassword: String = ""
+)
+
+data class CorsProperties(
+    val allowedOrigins: String = "http://localhost:3000,http://127.0.0.1:3000"
+) {
+    fun originList(): List<String> =
+        allowedOrigins.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+}
+
+data class AuthProperties(
+    val allowedEmailDomains: String = "@kiet.edu"
+) {
+    fun domainList(): List<String> =
+        allowedEmailDomains.split(",")
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+}
+
+data class BootstrapProperties(
+    val seedSampleData: Boolean = true
+)
+
+data class EnrollmentProperties(
+    val allowSelfDeviceReplace: Boolean = false
+)
+
+data class StorageProperties(
+    val saveReviewPhotos: Boolean = true
 )

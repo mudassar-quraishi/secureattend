@@ -83,6 +83,18 @@ class SessionController(
     private fun currentUserId(): UUID =
         UUID.fromString(SecurityContextHolder.getContext().authentication.principal as String)
 
+    private fun isCurrentAdmin(): Boolean =
+        SecurityContextHolder.getContext().authentication.authorities.any { it.authority == "ROLE_ADMIN" }
+
+    private fun verifySessionOwnership(session: Session) {
+        if (isCurrentAdmin()) return
+        val requesterId = currentUserId()
+        if (session.facultyId == requesterId) return
+        val course = courseRepository.findById(session.courseId).orElse(null)
+        if (course?.facultyId == requesterId) return
+        throw ForbiddenException("You do not have access to this session")
+    }
+
     /**
      * FR-4: Create a session bound to a course + geofence.
      */
@@ -118,7 +130,6 @@ class SessionController(
             }
         }
 
-        // Check no active session for this course
         sessionRepository.findByCourseIdAndStatus(request.courseId, SessionStatus.ACTIVE)?.let {
             throw ResourceAlreadyExistsException("Active session for course", course.code)
         }
@@ -134,7 +145,6 @@ class SessionController(
             )
         )
 
-        // Start QR rotation for this session
         qrTokenService.startRotation(session)
 
         log.info("Session created: {} for course {} by faculty {}", session.id, course.code, facultyId)
@@ -149,6 +159,8 @@ class SessionController(
         val session = sessionRepository.findById(sessionId)
             .orElseThrow { ResourceNotFoundException("Session", sessionId.toString()) }
 
+        verifySessionOwnership(session)
+
         if (session.status == SessionStatus.CLOSED) {
             throw SessionClosedException(sessionId.toString())
         }
@@ -157,7 +169,6 @@ class SessionController(
         session.closedAt = Instant.now()
         sessionRepository.save(session)
 
-        // Stop QR rotation
         qrTokenService.stopRotation(sessionId)
 
         val course = courseRepository.findById(session.courseId).orElse(null)
@@ -172,6 +183,8 @@ class SessionController(
     fun getCurrentQrToken(@PathVariable sessionId: UUID): Map<String, Any> {
         val session = sessionRepository.findById(sessionId)
             .orElseThrow { ResourceNotFoundException("Session", sessionId.toString()) }
+
+        verifySessionOwnership(session)
 
         if (session.status == SessionStatus.CLOSED) {
             throw SessionClosedException(sessionId.toString())
@@ -194,6 +207,8 @@ class SessionController(
         val session = sessionRepository.findById(sessionId)
             .orElseThrow { ResourceNotFoundException("Session", sessionId.toString()) }
 
+        verifySessionOwnership(session)
+
         val course = courseRepository.findById(session.courseId).orElse(null)
         return session.toResponse(course?.code, course?.name, includeAttendance = true)
     }
@@ -208,9 +223,20 @@ class SessionController(
         val facultyId = currentUserId()
         val pageable = PageRequest.of(page, size)
 
-        val sessions = when {
-            status != null -> sessionRepository.findByFacultyIdAndStatus(facultyId, status, pageable)
-            else -> sessionRepository.findByFacultyId(facultyId, pageable)
+        val sessions = if (isCurrentAdmin()) {
+            when {
+                courseId != null && status != null -> sessionRepository.findByCourseIdAndStatus(courseId, status, pageable)
+                courseId != null -> sessionRepository.findByCourseId(courseId, pageable)
+                status != null -> sessionRepository.findByStatus(status, pageable)
+                else -> sessionRepository.findAll(pageable)
+            }
+        } else {
+            when {
+                courseId != null && status != null -> sessionRepository.findByFacultyIdAndCourseIdAndStatus(facultyId, courseId, status, pageable)
+                courseId != null -> sessionRepository.findByFacultyIdAndCourseId(facultyId, courseId, pageable)
+                status != null -> sessionRepository.findByFacultyIdAndStatus(facultyId, status, pageable)
+                else -> sessionRepository.findByFacultyId(facultyId, pageable)
+            }
         }
 
         return sessions.map { session ->

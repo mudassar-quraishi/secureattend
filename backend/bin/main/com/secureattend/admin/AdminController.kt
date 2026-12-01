@@ -3,16 +3,20 @@ package com.secureattend.admin
 import com.secureattend.common.entity.Course
 import com.secureattend.common.entity.CourseEnrollment
 import com.secureattend.common.entity.CourseEnrollmentId
+import com.secureattend.common.entity.FacePhotoType
 import com.secureattend.common.entity.User
 import com.secureattend.common.entity.UserRole
 import com.secureattend.common.entity.UserStatus
 import com.secureattend.common.exception.ResourceAlreadyExistsException
 import com.secureattend.common.exception.ResourceNotFoundException
+import com.secureattend.common.repository.AnomalyScanFeatureRepository
 import com.secureattend.common.repository.CourseEnrollmentRepository
 import com.secureattend.common.repository.CourseRepository
 import com.secureattend.common.repository.FaceEmbeddingRepository
+import com.secureattend.common.repository.FacePhotoRepository
 import com.secureattend.common.repository.DeviceRegistrationRepository
 import com.secureattend.common.repository.UserRepository
+import com.secureattend.config.SecureAttendProperties
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Email
 import jakarta.validation.constraints.NotBlank
@@ -23,6 +27,7 @@ import org.springframework.data.domain.PageRequest
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.crypto.password.PasswordEncoder
+import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.*
 import java.time.Instant
 import java.util.UUID
@@ -166,8 +171,11 @@ class AdminController(
     private val courseEnrollmentRepository: CourseEnrollmentRepository,
     private val userRepository: UserRepository,
     private val faceEmbeddingRepository: FaceEmbeddingRepository,
+    private val facePhotoRepository: FacePhotoRepository,
+    private val anomalyScanFeatureRepository: AnomalyScanFeatureRepository,
     private val deviceRegistrationRepository: DeviceRegistrationRepository,
-    private val passwordEncoder: PasswordEncoder
+    private val passwordEncoder: PasswordEncoder,
+    private val props: SecureAttendProperties
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -486,10 +494,14 @@ class AdminController(
         val normalizedEmail = request.email.trim().lowercase()
         val normalizedUsername = request.username?.trim()?.lowercase()
 
-        // If student or faculty, email must end with @kiet.edu
-        if (request.role in listOf(UserRole.STUDENT, UserRole.FACULTY)) {
-            if (!normalizedEmail.endsWith("@kiet.edu")) {
-                throw com.secureattend.common.exception.ValidationException("email", "Email must end with @kiet.edu")
+        // If student or faculty, enforce configured institutional email domains (when non-empty)
+        val allowedDomains = props.auth.domainList()
+        if (request.role in listOf(UserRole.STUDENT, UserRole.FACULTY) && allowedDomains.isNotEmpty()) {
+            if (allowedDomains.none { normalizedEmail.endsWith(it) }) {
+                throw com.secureattend.common.exception.ValidationException(
+                    "email",
+                    "Email must end with ${allowedDomains.joinToString(" or ")}"
+                )
             }
         }
 
@@ -545,9 +557,16 @@ class AdminController(
             .orElseThrow { ResourceNotFoundException("User", userId.toString()) }
 
         val newEmail = request.email?.trim()?.lowercase()
+        val allowedDomains = props.auth.domainList()
         if (newEmail != null && newEmail != user.email) {
-            if (user.role in listOf(UserRole.STUDENT, UserRole.FACULTY) && !newEmail.endsWith("@kiet.edu")) {
-                throw com.secureattend.common.exception.ValidationException("email", "Email must end with @kiet.edu")
+            if (user.role in listOf(UserRole.STUDENT, UserRole.FACULTY) &&
+                allowedDomains.isNotEmpty() &&
+                allowedDomains.none { newEmail.endsWith(it) }
+            ) {
+                throw com.secureattend.common.exception.ValidationException(
+                    "email",
+                    "Email must end with ${allowedDomains.joinToString(" or ")}"
+                )
             }
             if (userRepository.existsByEmail(newEmail)) {
                 throw ResourceAlreadyExistsException("User", newEmail)
@@ -614,6 +633,7 @@ class AdminController(
 
     @DeleteMapping("/users/{userId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
     fun deleteUser(@PathVariable userId: UUID) {
         val currentAdminId = currentUserId()
         if (userId == currentAdminId) {
@@ -624,14 +644,16 @@ class AdminController(
             .orElseThrow { ResourceNotFoundException("User", userId.toString()) }
 
         try {
-            // Remove device registrations
-            deviceRegistrationRepository.findByStudentIdAndIsActiveTrue(userId)?.let {
+            // Remove all device registrations for user
+            deviceRegistrationRepository.findAllByStudentId(userId).forEach {
                 deviceRegistrationRepository.delete(it)
             }
-            // Remove face embeddings
+            // Remove face embeddings and stored photos
             faceEmbeddingRepository.findByStudentId(userId)?.let {
                 faceEmbeddingRepository.delete(it)
             }
+            facePhotoRepository.deleteByPhotoTypeAndReferenceId(FacePhotoType.ENROLLED, userId)
+            anomalyScanFeatureRepository.deleteByStudentId(userId)
             // Remove course enrollments
             courseEnrollmentRepository.findByIdStudentId(userId).forEach {
                 courseEnrollmentRepository.delete(it)
@@ -675,6 +697,20 @@ class AdminController(
         }
         userRepository.deleteById(userId)
         log.info("Admin rejected and deleted user: {}", userId)
+    }
+
+    @DeleteMapping("/users/{userId}/device")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun resetUserDevice(@PathVariable userId: UUID) {
+        if (!userRepository.existsById(userId)) {
+            throw ResourceNotFoundException("User", userId.toString())
+        }
+        val activeDevice = deviceRegistrationRepository.findByStudentIdAndIsActiveTrue(userId)
+            ?: throw ResourceNotFoundException("Active device registration", userId.toString())
+        activeDevice.isActive = false
+        activeDevice.deactivatedAt = Instant.now()
+        deviceRegistrationRepository.save(activeDevice)
+        log.info("Admin deactivated active device {} for user {}", activeDevice.id, userId)
     }
 
     private fun Course.toResponse(): CourseResponse {

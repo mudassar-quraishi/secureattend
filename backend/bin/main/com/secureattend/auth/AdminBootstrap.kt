@@ -13,12 +13,14 @@ import com.secureattend.config.SecureAttendProperties
 import org.slf4j.LoggerFactory
 import org.springframework.boot.ApplicationArguments
 import org.springframework.boot.ApplicationRunner
+import org.springframework.data.domain.PageRequest
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Component
 import java.time.Instant
 
 /**
- * Bootstrap default accounts and course on startup so development is seamless.
+ * Bootstraps initial admin account from configuration when missing,
+ * and optionally seeds sample dev/demo records only when bootstrap.seedSampleData=true.
  */
 @Component
 class AdminBootstrap(
@@ -32,34 +34,37 @@ class AdminBootstrap(
     private val log = LoggerFactory.getLogger(javaClass)
 
     override fun run(args: ApplicationArguments?) {
-        // 1. Bootstrap Admin Users
-        val adminEmails = listOf(
-            props.admin.bootstrapEmail.takeIf { it.isNotBlank() } ?: "admin@secureattend.com"
-        ).distinct()
+        val adminEmail = props.admin.bootstrapEmail.trim().lowercase()
+        val adminPassword = props.admin.bootstrapPassword
 
         var primaryAdmin: User? = null
-        for (email in adminEmails) {
-            val existing = userRepository.findByEmail(email)
-            if (existing == null) {
+        if (adminEmail.isNotBlank() && adminPassword.isNotBlank()) {
+            val existing = userRepository.findByEmail(adminEmail)
+            primaryAdmin = if (existing == null) {
                 val created = userRepository.save(
                     User(
-                        email = email,
-                        passwordHash = passwordEncoder.encode("Admin@1234"),
+                        email = adminEmail,
+                        passwordHash = passwordEncoder.encode(adminPassword),
                         fullName = "System Admin",
                         role = UserRole.ADMIN,
                         status = UserStatus.ACTIVE
                     )
                 )
                 log.info("Bootstrap admin created: {} ({})", created.email, created.id)
-                if (primaryAdmin == null) primaryAdmin = created
+                created
             } else {
-                if (primaryAdmin == null) primaryAdmin = existing
+                existing
             }
+        } else {
+            log.info("Skipping bootstrap admin creation (ADMIN_EMAIL / ADMIN_PASSWORD not set)")
+        }
+
+        if (!props.bootstrap.seedSampleData) {
+            return
         }
 
         val adminId = primaryAdmin?.id ?: return
 
-        // 2. Bootstrap Faculty Users
         val facultyUsers = listOf(
             "faculty@secureattend.com" to "Dr. Faculty",
             "bcgod@gmail.com" to "Faculty Instructor"
@@ -75,11 +80,10 @@ class AdminBootstrap(
                         status = UserStatus.ACTIVE
                     )
                 )
-                log.info("Bootstrap faculty created: {} ({})", faculty.email, faculty.id)
+                log.info("Dev seed faculty created: {} ({})", faculty.email, faculty.id)
             }
         }
 
-        // 3. Bootstrap Course ADA (Code 100)
         val course = if (!courseRepository.existsByCode("100")) {
             val c = courseRepository.save(
                 Course(
@@ -88,13 +92,12 @@ class AdminBootstrap(
                     createdBy = adminId
                 )
             )
-            log.info("Bootstrap course created: {} - {} ({})", c.code, c.name, c.id)
+            log.info("Dev seed course created: {} - {} ({})", c.code, c.name, c.id)
             c
         } else {
-            courseRepository.search("100", org.springframework.data.domain.PageRequest.of(0, 1)).content.firstOrNull()
+            courseRepository.search("100", PageRequest.of(0, 1)).content.firstOrNull()
         }
 
-        // 4. Bootstrap Student & Enrollment
         val studentUsers = listOf(
             "student@secureattend.com" to "Sample Student",
             "rijuljain75@gmail.com" to "Rijul Jain"
@@ -111,22 +114,17 @@ class AdminBootstrap(
                         status = UserStatus.ACTIVE
                     )
                 )
+            } else if (student.role != UserRole.STUDENT) {
+                val demoted = student.copy(role = UserRole.STUDENT, updatedAt = Instant.now())
+                userRepository.save(demoted)
             } else {
-                if (student.role != UserRole.STUDENT) {
-                    val demoted = student.copy(role = UserRole.STUDENT, updatedAt = Instant.now())
-                    val saved = userRepository.save(demoted)
-                    log.info("Demoted {} to STUDENT role", email)
-                    saved
-                } else {
-                    student
-                }
+                student
             }
 
             if (course?.id != null && activeStudent.id != null) {
                 val enrollmentId = CourseEnrollmentId(studentId = activeStudent.id, courseId = course.id)
                 if (!courseEnrollmentRepository.existsById(enrollmentId)) {
                     courseEnrollmentRepository.save(CourseEnrollment(id = enrollmentId))
-                    log.info("Student {} enrolled into course {}", activeStudent.email, course.code)
                 }
             }
         }

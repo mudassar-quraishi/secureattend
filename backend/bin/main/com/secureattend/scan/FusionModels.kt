@@ -23,12 +23,25 @@ data class LayerResult(
 }
 
 /**
+ * Behavioral features evaluated during the anomaly layer and persisted for future scans.
+ */
+data class RecordedScanFeatures(
+    val timeOfDay: Double,
+    val dayOfWeek: Int,
+    val latitude: Double,
+    val longitude: Double,
+    val faceSimilarity: Double?,
+    val anomalyScore: Double?
+)
+
+/**
  * Complete result of the fusion pipeline — final status + per-layer breakdown.
  */
 data class FusionResult(
     val finalStatus: ScanStatus,
     val layerResults: List<LayerResult>,
-    val flaggedReason: String? = null
+    val flaggedReason: String? = null,
+    val recordedFeatures: RecordedScanFeatures? = null
 )
 
 /**

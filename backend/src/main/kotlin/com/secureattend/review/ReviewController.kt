@@ -2,6 +2,7 @@ package com.secureattend.review
 
 import com.secureattend.common.entity.ReviewDecision
 import com.secureattend.common.entity.ScanStatus
+import com.secureattend.common.exception.ForbiddenException
 import com.secureattend.common.exception.ResourceAlreadyExistsException
 import com.secureattend.common.exception.ResourceNotFoundException
 import com.secureattend.common.repository.*
@@ -65,6 +66,9 @@ class ReviewController(
     private fun currentUserId(): UUID =
         UUID.fromString(SecurityContextHolder.getContext().authentication.principal as String)
 
+    private fun isCurrentAdmin(): Boolean =
+        SecurityContextHolder.getContext().authentication.authorities.any { it.authority == "ROLE_ADMIN" }
+
     @GetMapping("/queue")
     fun getQueue(
         @RequestParam(required = false) sessionId: UUID?,
@@ -72,11 +76,16 @@ class ReviewController(
         @RequestParam(defaultValue = "20") size: Int
     ): Page<ReviewQueueItem> {
         val pageable = PageRequest.of(page, size)
+        val requesterId = currentUserId()
 
-        val entries = if (sessionId != null) {
-            reviewQueueRepository.findPendingBySession(sessionId, pageable)
+        val entries = if (isCurrentAdmin()) {
+            if (sessionId != null) {
+                reviewQueueRepository.findPendingBySession(sessionId, pageable)
+            } else {
+                reviewQueueRepository.findPending(pageable)
+            }
         } else {
-            reviewQueueRepository.findPending(pageable)
+            reviewQueueRepository.findPendingForFaculty(requesterId, sessionId, pageable)
         }
 
         return entries.map { entry ->
@@ -125,9 +134,16 @@ class ReviewController(
         val scan = scanRepository.findById(scanId)
             .orElseThrow { ResourceNotFoundException("Scan", scanId.toString()) }
 
+        if (!isCurrentAdmin()) {
+            val session = sessionRepository.findById(scan.sessionId).orElse(null)
+            val course = session?.let { courseRepository.findById(it.courseId).orElse(null) }
+            if (session == null || (session.facultyId != facultyId && course?.facultyId != facultyId)) {
+                throw ForbiddenException("You can only review flagged scans from your own sessions or assigned courses")
+            }
+        }
+
         val previousStatus = scan.finalStatus
 
-        // Update scan status based on decision
         val newStatus = when (request.decision) {
             ReviewDecision.APPROVED -> ScanStatus.PRESENT
             ReviewDecision.REJECTED -> ScanStatus.REJECTED
@@ -135,7 +151,6 @@ class ReviewController(
         scan.finalStatus = newStatus
         scanRepository.save(scan)
 
-        // Update review entry
         entry.reviewDecision = request.decision
         entry.reviewedBy = facultyId
         entry.reviewNotes = request.notes

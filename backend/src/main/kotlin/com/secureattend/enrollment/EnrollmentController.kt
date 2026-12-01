@@ -2,15 +2,20 @@ package com.secureattend.enrollment
 
 import com.secureattend.common.entity.DeviceRegistration
 import com.secureattend.common.entity.FaceEmbedding
+import com.secureattend.common.entity.FacePhoto
+import com.secureattend.common.entity.FacePhotoType
+import com.secureattend.common.exception.ForbiddenException
 import com.secureattend.common.exception.MlServiceUnavailableException
 import com.secureattend.common.exception.ResourceAlreadyExistsException
 import com.secureattend.common.exception.ValidationException
 import com.secureattend.common.repository.DeviceRegistrationRepository
 import com.secureattend.common.repository.FaceEmbeddingRepository
+import com.secureattend.common.repository.FacePhotoRepository
 import com.secureattend.config.SecureAttendProperties
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.bind.annotation.*
 import org.springframework.web.multipart.MultipartFile
@@ -44,6 +49,7 @@ data class MlEmbeddingResponse(
 @RequestMapping("/api/enrollment")
 class EnrollmentController(
     private val faceEmbeddingRepository: FaceEmbeddingRepository,
+    private val facePhotoRepository: FacePhotoRepository,
     private val deviceRegistrationRepository: DeviceRegistrationRepository,
     private val mlServiceWebClient: WebClient,
     private val props: SecureAttendProperties
@@ -53,8 +59,18 @@ class EnrollmentController(
     private fun currentUserId(): UUID =
         UUID.fromString(SecurityContextHolder.getContext().authentication.principal as String)
 
+    private fun hasPrivilegedRole(): Boolean =
+        SecurityContextHolder.getContext().authentication.authorities.any {
+            it.authority == "ROLE_FACULTY" || it.authority == "ROLE_ADMIN"
+        }
+
+    private fun isAdmin(): Boolean =
+        SecurityContextHolder.getContext().authentication.authorities.any {
+            it.authority == "ROLE_ADMIN"
+        }
+
     /**
-     * FR-2: Enroll face embedding. Raw image is never persisted.
+     * FR-2: Enroll face embedding; optionally persists review reference photo in DB if configured.
      */
     @PostMapping("/face", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
     @ResponseStatus(HttpStatus.CREATED)
@@ -67,7 +83,6 @@ class EnrollmentController(
             throw ValidationException("faceImage", "Face image is required")
         }
 
-        // Call ML service to extract embedding
         val embeddingFloats = try {
             mlServiceWebClient.post()
                 .uri("/api/face/embed")
@@ -82,7 +97,15 @@ class EnrollmentController(
         } catch (ex: WebClientResponseException) {
             log.error("ML service error during face enrollment: {}", ex.message)
             throw if (ex.statusCode.value() == 400) {
-                ValidationException("faceImage", "No face detected in the image")
+                val detail = try {
+                    com.fasterxml.jackson.databind.ObjectMapper()
+                        .readTree(ex.responseBodyAsString)
+                        .get("detail")
+                        ?.asText()
+                } catch (_: Exception) {
+                    null
+                }
+                ValidationException("faceImage", detail ?: "No face detected in the image")
             } else {
                 MlServiceUnavailableException()
             }
@@ -115,13 +138,29 @@ class EnrollmentController(
             )
         }
 
-        // Save reference photo for visual face verification / review queue
-        try {
-            val photoDir = java.io.File("./data/photos/enrolled")
-            if (!photoDir.exists()) photoDir.mkdirs()
-            java.io.File(photoDir, "$studentId.jpg").writeBytes(faceImage.bytes)
-        } catch (e: Exception) {
-            log.warn("Could not save enrolled face photo to disk: {}", e.message)
+        if (props.storage.saveReviewPhotos) {
+            try {
+                val photoBytes = faceImage.bytes
+                val contentType = faceImage.contentType ?: MediaType.IMAGE_JPEG_VALUE
+                val existingPhoto = facePhotoRepository.findByPhotoTypeAndReferenceId(FacePhotoType.ENROLLED, studentId)
+                if (existingPhoto != null) {
+                    existingPhoto.imageBytes = photoBytes
+                    existingPhoto.contentType = contentType
+                    existingPhoto.updatedAt = Instant.now()
+                    facePhotoRepository.save(existingPhoto)
+                } else {
+                    facePhotoRepository.save(
+                        FacePhoto(
+                            photoType = FacePhotoType.ENROLLED,
+                            referenceId = studentId,
+                            contentType = contentType,
+                            imageBytes = photoBytes
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                log.warn("Could not save enrolled face photo to database: {}", e.message)
+            }
         }
 
         log.info("Face embedding enrolled for student {}", studentId)
@@ -129,21 +168,22 @@ class EnrollmentController(
     }
 
     /**
-     * Get enrolled face image for visual verification (Faculty / Admin / Student).
+     * Get enrolled face image for visual verification (Faculty / Admin or self).
      */
     @GetMapping("/student/{studentId}/face-image", produces = [MediaType.IMAGE_JPEG_VALUE])
-    fun getStudentFaceImage(@PathVariable studentId: UUID): org.springframework.http.ResponseEntity<ByteArray> {
-        val file = java.io.File("./data/photos/enrolled/$studentId.jpg")
-        if (!file.exists()) {
-            return org.springframework.http.ResponseEntity.notFound().build()
+    fun getStudentFaceImage(@PathVariable studentId: UUID): ResponseEntity<ByteArray> {
+        if (!hasPrivilegedRole() && studentId != currentUserId()) {
+            throw ForbiddenException("Not permitted to view another student's enrolled photo")
         }
-        return org.springframework.http.ResponseEntity.ok()
-            .contentType(MediaType.IMAGE_JPEG)
-            .body(file.readBytes())
+        val photo = facePhotoRepository.findByPhotoTypeAndReferenceId(FacePhotoType.ENROLLED, studentId)
+            ?: return ResponseEntity.notFound().build()
+        return ResponseEntity.ok()
+            .contentType(MediaType.parseMediaType(photo.contentType))
+            .body(photo.imageBytes)
     }
 
     @GetMapping("/my-face-image", produces = [MediaType.IMAGE_JPEG_VALUE])
-    fun getMyFaceImage(): org.springframework.http.ResponseEntity<ByteArray> {
+    fun getMyFaceImage(): ResponseEntity<ByteArray> {
         return getStudentFaceImage(currentUserId())
     }
 
@@ -176,13 +216,16 @@ class EnrollmentController(
     }
 
     /**
-     * FR-3: Replace device (controlled re-registration).
+     * FR-3: Replace device (requires admin privileges unless self-replacement is explicitly enabled).
      */
     @PutMapping("/device")
     fun replaceDevice(@RequestBody request: DeviceRegisterRequest): Map<String, Any> {
+        if (!isAdmin() && !props.enrollment.allowSelfDeviceReplace) {
+            throw ForbiddenException("Device replacement requires administrator reset. Please contact your administrator.")
+        }
+
         val studentId = currentUserId()
 
-        // Deactivate current device
         deviceRegistrationRepository.findByStudentIdAndIsActiveTrue(studentId)?.let { current ->
             current.isActive = false
             current.deactivatedAt = Instant.now()

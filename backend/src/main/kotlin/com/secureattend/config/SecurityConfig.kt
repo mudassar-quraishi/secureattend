@@ -1,6 +1,7 @@
 package com.secureattend.config
 
 import com.secureattend.auth.JwtAuthenticationFilter
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpMethod
@@ -22,7 +23,9 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource
 @EnableWebSecurity
 @EnableMethodSecurity(prePostEnabled = true)
 class SecurityConfig(
-    private val jwtAuthenticationFilter: JwtAuthenticationFilter
+    private val jwtAuthenticationFilter: JwtAuthenticationFilter,
+    private val props: SecureAttendProperties,
+    @Value("\${spring.h2.console.enabled:false}") private val h2ConsoleEnabled: Boolean
 ) {
 
     @Bean
@@ -33,25 +36,42 @@ class SecurityConfig(
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
             .authorizeHttpRequests { auth ->
                 auth
-                    // Public endpoints
-                    .requestMatchers("/api/auth/**").permitAll()
+                    // Health & Auth endpoints
+                    .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                    .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/refresh").permitAll()
+                    .requestMatchers("/api/auth/me").authenticated()
+                    // WebSocket handshake endpoint (STOMP frames authenticated in WebSocketConfig channel interceptor)
                     .requestMatchers("/ws/**").permitAll()
-                    .requestMatchers("/h2-console/**").permitAll()
-                    // Role-based access
+
+                if (h2ConsoleEnabled) {
+                    auth.requestMatchers("/h2-console/**").permitAll()
+                }
+
+                auth
+                    // Restricted enrollment & scan face photo routes (Faculty/Admin only)
+                    .requestMatchers(HttpMethod.GET, "/api/enrollment/student/*/face-image").hasAnyRole("FACULTY", "ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/scan/*/face-image").hasAnyRole("FACULTY", "ADMIN")
+                    // Enrollment & Scan for students/faculty/admin
                     .requestMatchers("/api/enrollment/**").hasAnyRole("STUDENT", "FACULTY", "ADMIN")
                     .requestMatchers("/api/scan/**").hasAnyRole("STUDENT", "FACULTY", "ADMIN")
+                    // Sessions & Review for faculty/admin
                     .requestMatchers(HttpMethod.POST, "/api/sessions").hasAnyRole("FACULTY", "ADMIN")
                     .requestMatchers(HttpMethod.PATCH, "/api/sessions/*/close").hasAnyRole("FACULTY", "ADMIN")
                     .requestMatchers("/api/sessions/**").hasAnyRole("FACULTY", "ADMIN")
                     .requestMatchers("/api/review/**").hasAnyRole("FACULTY", "ADMIN")
+                    // Course list readable by Faculty/Admin, rest of Admin strictly ADMIN
                     .requestMatchers(HttpMethod.GET, "/api/admin/courses", "/api/admin/courses/**").hasAnyRole("FACULTY", "ADMIN")
                     .requestMatchers("/api/admin/**").hasRole("ADMIN")
-                    // Everything else requires auth
                     .anyRequest().authenticated()
             }
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter::class.java)
-            // Allow H2 console frames
-            .headers { it.frameOptions { fo -> fo.sameOrigin() } }
+            .headers { headers ->
+                if (h2ConsoleEnabled) {
+                    headers.frameOptions { it.sameOrigin() }
+                } else {
+                    headers.frameOptions { it.deny() }
+                }
+            }
 
         return http.build()
     }
@@ -65,10 +85,11 @@ class SecurityConfig(
 
     @Bean
     fun corsConfigurationSource(): CorsConfigurationSource {
+        val allowedOrigins = props.cors.originList().ifEmpty { listOf("http://localhost:3000") }
         val configuration = CorsConfiguration().apply {
-            allowedOriginPatterns = listOf("*")
+            allowedOriginPatterns = allowedOrigins
             allowedMethods = listOf("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
-            allowedHeaders = listOf("*")
+            allowedHeaders = listOf("Authorization", "Content-Type", "Accept", "Origin", "X-Requested-With")
             allowCredentials = true
             maxAge = 3600
         }

@@ -9,6 +9,7 @@ import com.secureattend.common.exception.InvalidCredentialsException
 import com.secureattend.common.exception.ResourceAlreadyExistsException
 import com.secureattend.common.exception.ResourceNotFoundException
 import com.secureattend.common.repository.UserRepository
+import com.secureattend.config.SecureAttendProperties
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Email
 import jakarta.validation.constraints.NotBlank
@@ -80,7 +81,8 @@ data class RefreshResponse(
 class AuthController(
     private val userRepository: UserRepository,
     private val passwordEncoder: PasswordEncoder,
-    private val jwtService: JwtService
+    private val jwtService: JwtService,
+    private val props: SecureAttendProperties
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -90,17 +92,18 @@ class AuthController(
         val normalizedEmail = request.email.trim().lowercase()
         val normalizedUsername = request.username.trim().lowercase()
 
-        // Email domain validation: must end with @kiet.edu
-        if (!normalizedEmail.endsWith("@kiet.edu")) {
-            throw com.secureattend.common.exception.ValidationException("email", "Email must end with @kiet.edu")
+        val allowedDomains = props.auth.domainList()
+        if (allowedDomains.isNotEmpty() && allowedDomains.none { normalizedEmail.endsWith(it) }) {
+            throw com.secureattend.common.exception.ValidationException(
+                "email",
+                "Email must end with ${allowedDomains.joinToString(" or ")}"
+            )
         }
 
-        // Email uniqueness
         if (userRepository.existsByEmail(normalizedEmail)) {
             throw ResourceAlreadyExistsException("User", normalizedEmail)
         }
 
-        // Username format and uniqueness
         if (!normalizedUsername.matches(Regex("^[a-zA-Z0-9_]{3,30}$"))) {
             throw com.secureattend.common.exception.ValidationException(
                 "username",
@@ -111,12 +114,10 @@ class AuthController(
             throw ResourceAlreadyExistsException("Username", normalizedUsername)
         }
 
-        // Admins cannot self-register
         if (request.role == UserRole.ADMIN) {
             throw com.secureattend.common.exception.ValidationException("role", "Admin accounts cannot be self-registered")
         }
 
-        // Role-specific field validation
         if (request.fatherName.isNullOrBlank()) {
             throw com.secureattend.common.exception.ValidationException("fatherName", "Father's name is required")
         }
@@ -145,10 +146,10 @@ class AuthController(
                 passwordHash = passwordEncoder.encode(request.password),
                 fullName = request.fullName.trim(),
                 role = request.role,
-                branch = request.branch?.trim(),
+                branch = request.branch.trim(),
                 section = request.section?.trim(),
                 rollNo = request.rollNo?.trim(),
-                fatherName = request.fatherName?.trim(),
+                fatherName = request.fatherName.trim(),
                 semester = if (request.role == UserRole.STUDENT) request.semester else null
             )
         )
@@ -165,14 +166,13 @@ class AuthController(
         } else {
             userRepository.findByUsername(identifier)
         }) ?: userRepository.findByEmail(identifier)
-           ?: userRepository.findByUsername(identifier)
-           ?: throw InvalidCredentialsException()
+            ?: userRepository.findByUsername(identifier)
+            ?: throw InvalidCredentialsException()
 
         if (!passwordEncoder.matches(request.password, user.passwordHash)) {
             throw InvalidCredentialsException()
         }
 
-        // Block login for deactivated or pending accounts
         if (user.status == UserStatus.DEACTIVATED) {
             throw AccountDeactivatedException()
         }
@@ -187,7 +187,7 @@ class AuthController(
         return LoginResponse(
             accessToken = accessToken,
             refreshToken = refreshToken,
-            expiresIn = 900, // 15 min in seconds
+            expiresIn = props.jwt.accessTokenExpiryMinutes * 60,
             user = user.toResponse()
         )
     }
@@ -201,15 +201,24 @@ class AuthController(
             throw InvalidCredentialsException()
         }
 
-        val userId = UUID.fromString(claims.subject)
+        val userId = try { UUID.fromString(claims.subject) } catch (_: Exception) {
+            throw InvalidCredentialsException()
+        }
         val user = userRepository.findById(userId)
             .orElseThrow { ResourceNotFoundException("User", userId.toString()) }
+
+        if (user.status == UserStatus.DEACTIVATED) {
+            throw AccountDeactivatedException()
+        }
+        if (user.status == UserStatus.PENDING) {
+            throw AccountPendingException()
+        }
 
         val newAccessToken = jwtService.generateAccessToken(user.id!!, user.email, user.role)
 
         return RefreshResponse(
             accessToken = newAccessToken,
-            expiresIn = 900
+            expiresIn = props.jwt.accessTokenExpiryMinutes * 60
         )
     }
 
@@ -221,7 +230,7 @@ class AuthController(
             ?: throw InvalidCredentialsException()
         val userId = try {
             UUID.fromString(principal)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             throw InvalidCredentialsException()
         }
         val user = userRepository.findById(userId)

@@ -85,6 +85,7 @@ interface CourseEnrollmentRepository : JpaRepository<CourseEnrollment, CourseEnr
 @Repository
 interface DeviceRegistrationRepository : JpaRepository<DeviceRegistration, UUID> {
     fun findByStudentIdAndIsActiveTrue(studentId: UUID): DeviceRegistration?
+    fun findAllByStudentId(studentId: UUID): List<DeviceRegistration>
     fun existsByStudentIdAndIsActiveTrue(studentId: UUID): Boolean
 }
 
@@ -95,12 +96,38 @@ interface FaceEmbeddingRepository : JpaRepository<FaceEmbedding, UUID> {
 }
 
 @Repository
+interface FacePhotoRepository : JpaRepository<FacePhoto, UUID> {
+    fun findByPhotoTypeAndReferenceId(photoType: FacePhotoType, referenceId: UUID): FacePhoto?
+    fun deleteByPhotoTypeAndReferenceId(photoType: FacePhotoType, referenceId: UUID)
+}
+
+@Repository
+interface AnomalyScanFeatureRepository : JpaRepository<AnomalyScanFeature, UUID> {
+    fun findTop50ByStudentIdOrderByCreatedAtDesc(studentId: UUID): List<AnomalyScanFeature>
+
+    @Query("""
+        SELECT f FROM AnomalyScanFeature f
+        JOIN Scan s ON f.scanId = s.id
+        WHERE f.studentId = :studentId
+          AND s.finalStatus = com.secureattend.common.entity.ScanStatus.PRESENT
+        ORDER BY f.createdAt DESC
+    """)
+    fun findRecentVerifiedFeatures(@Param("studentId") studentId: UUID, pageable: Pageable): List<AnomalyScanFeature>
+
+    fun deleteByStudentId(studentId: UUID)
+}
+
+@Repository
 interface SessionRepository : JpaRepository<Session, UUID> {
     fun findByStatus(status: SessionStatus): List<Session>
     fun findByCourseIdAndStatus(courseId: UUID, status: SessionStatus): Session?
     fun findByFacultyId(facultyId: UUID, pageable: Pageable): Page<Session>
     fun findByFacultyIdAndStatus(facultyId: UUID, status: SessionStatus, pageable: Pageable): Page<Session>
+    fun findByFacultyIdAndCourseId(facultyId: UUID, courseId: UUID, pageable: Pageable): Page<Session>
+    fun findByFacultyIdAndCourseIdAndStatus(facultyId: UUID, courseId: UUID, status: SessionStatus, pageable: Pageable): Page<Session>
     fun findByCourseId(courseId: UUID, pageable: Pageable): Page<Session>
+    fun findByCourseIdAndStatus(courseId: UUID, status: SessionStatus, pageable: Pageable): Page<Session>
+    fun findByStatus(status: SessionStatus, pageable: Pageable): Page<Session>
 }
 
 @Repository
@@ -139,4 +166,20 @@ interface ReviewQueueRepository : JpaRepository<ReviewQueueEntry, UUID> {
 
     @Query("SELECT r FROM ReviewQueueEntry r JOIN Scan s ON r.scanId = s.id WHERE s.sessionId = :sessionId AND r.reviewDecision IS NULL ORDER BY r.flaggedAt DESC")
     fun findPendingBySession(@Param("sessionId") sessionId: UUID, pageable: Pageable): Page<ReviewQueueEntry>
+
+    @Query("""
+        SELECT r FROM ReviewQueueEntry r
+        JOIN Scan s ON r.scanId = s.id
+        JOIN Session sess ON s.sessionId = sess.id
+        JOIN Course c ON sess.courseId = c.id
+        WHERE r.reviewDecision IS NULL
+          AND (sess.facultyId = :facultyId OR c.facultyId = :facultyId)
+          AND (:sessionId IS NULL OR s.sessionId = :sessionId)
+        ORDER BY r.flaggedAt DESC
+    """)
+    fun findPendingForFaculty(
+        @Param("facultyId") facultyId: UUID,
+        @Param("sessionId") sessionId: UUID?,
+        pageable: Pageable
+    ): Page<ReviewQueueEntry>
 }

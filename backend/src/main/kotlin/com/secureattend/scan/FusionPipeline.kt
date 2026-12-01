@@ -1,16 +1,19 @@
 package com.secureattend.scan
 
+import com.secureattend.common.repository.AnomalyScanFeatureRepository
 import com.secureattend.common.repository.DeviceRegistrationRepository
 import com.secureattend.common.repository.FaceEmbeddingRepository
 import com.secureattend.config.SecureAttendProperties
 import com.secureattend.session.QrTokenService
 import org.slf4j.LoggerFactory
+import org.springframework.data.domain.PageRequest
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Service
-import org.springframework.web.reactive.function.BodyInserters
 import org.springframework.web.reactive.function.client.WebClient
 import java.nio.ByteBuffer
 import java.time.Duration
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.UUID
 import kotlin.math.*
 
@@ -20,7 +23,7 @@ import kotlin.math.*
  * Pipeline order (per FR-8 through FR-11):
  * 1. QR Validation (signature + expiry + replay)
  * 2. Device Match (fingerprint hash comparison)
- * 3. Geofence (Haversine distance ≤ radius)
+ * 3. Geofence (Haversine distance <= radius)
  * 4. Face Verification (cosine similarity via ML service + liveness)
  * 5. Anomaly Scoring (Isolation Forest via ML service)
  *
@@ -31,13 +34,14 @@ class FusionPipeline(
     private val qrTokenService: QrTokenService,
     private val deviceRegistrationRepository: DeviceRegistrationRepository,
     private val faceEmbeddingRepository: FaceEmbeddingRepository,
+    private val anomalyScanFeatureRepository: AnomalyScanFeatureRepository,
     private val mlServiceWebClient: WebClient,
     private val props: SecureAttendProperties
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
     companion object {
-        private const val EARTH_RADIUS_METERS = 6_371_000.0 // Mean Earth radius
+        private const val EARTH_RADIUS_METERS = 6_371_000.0
     }
 
     /**
@@ -95,13 +99,16 @@ class FusionPipeline(
         if (!faceResult.passed) {
             flaggedReason = faceResult.detail
             log.info("[SCAN] [LAYER:FACE_VERIFICATION] result=FAIL detail={} student={}", faceResult.detail, input.studentId)
-            // Face failure → FLAGGED (not REJECTED), per NFR-7
         } else {
             log.info("[SCAN] [LAYER:FACE_VERIFICATION] result=PASS detail={} student={}", faceResult.detail, input.studentId)
         }
 
         // --- Layer 5: Anomaly Scoring ---
-        val anomalyResult = scoreAnomaly(input.studentId, input.latitude, input.longitude, faceResult.score)
+        val now = currentCampusDateTime()
+        val timeOfDay = now.hour + now.minute / 60.0
+        val dayOfWeek = now.dayOfWeek.value - 1
+        val epochSeconds = now.toEpochSecond().toDouble()
+        val anomalyResult = scoreAnomaly(input.studentId, timeOfDay, dayOfWeek, epochSeconds, input.latitude, input.longitude, faceResult.score)
         layerResults.add(anomalyResult)
         if (!anomalyResult.passed && flaggedReason == null) {
             flaggedReason = anomalyResult.detail
@@ -119,15 +126,29 @@ class FusionPipeline(
         return FusionResult(
             finalStatus = finalStatus,
             layerResults = layerResults,
-            flaggedReason = flaggedReason
+            flaggedReason = flaggedReason,
+            recordedFeatures = RecordedScanFeatures(
+                timeOfDay = timeOfDay,
+                dayOfWeek = dayOfWeek,
+                latitude = input.latitude,
+                longitude = input.longitude,
+                faceSimilarity = faceResult.score,
+                anomalyScore = anomalyResult.score
+            )
         )
+    }
+
+    private fun currentCampusDateTime(): ZonedDateTime {
+        val zone = try {
+            ZoneId.of(props.anomaly.timezone)
+        } catch (_: Exception) {
+            ZoneId.of("UTC")
+        }
+        return ZonedDateTime.now(zone)
     }
 
     // ---- Layer Implementations ----
 
-    /**
-     * Layer 1: QR token validation — HMAC signature + expiry + replay check.
-     */
     private fun validateQr(token: String, studentId: UUID): LayerResult {
         val sessionId = qrTokenService.validateToken(token, studentId)
         return if (sessionId != null) {
@@ -145,9 +166,6 @@ class FusionPipeline(
         }
     }
 
-    /**
-     * Layer 2: Device fingerprint match.
-     */
     private fun validateDevice(fingerprint: String, studentId: UUID): LayerResult {
         val registration = deviceRegistrationRepository.findByStudentIdAndIsActiveTrue(studentId)
             ?: return LayerResult(
@@ -164,9 +182,6 @@ class FusionPipeline(
         )
     }
 
-    /**
-     * Layer 3: Geofence check using Haversine formula.
-     */
     private fun validateGeofence(
         scanLat: Double, scanLon: Double,
         centerLat: Double, centerLon: Double,
@@ -187,12 +202,7 @@ class FusionPipeline(
         )
     }
 
-    /**
-     * Layer 4: Face verification via ML microservice.
-     * NFR-7: If ML service is unavailable, degrade to FLAGGED.
-     */
     private fun validateFace(faceFrameBytes: ByteArray, studentId: UUID): LayerResult {
-        // Get stored embedding
         val storedEmbedding = faceEmbeddingRepository.findByStudentId(studentId)
             ?: return LayerResult(
                 layerName = LayerResult.LAYER_FACE_VERIFICATION,
@@ -200,7 +210,6 @@ class FusionPipeline(
                 detail = "No face embedding enrolled for student"
             )
 
-        // Convert stored embedding bytes to float list
         val embeddingFloats = bytesToFloats(storedEmbedding.embedding)
 
         return try {
@@ -244,7 +253,6 @@ class FusionPipeline(
                 }
             )
         } catch (ex: Exception) {
-            // NFR-7: ML service unavailable → FLAGGED, never silently pass or block
             log.warn("ML service unavailable for face verification: {}", ex.message)
             LayerResult(
                 layerName = LayerResult.LAYER_FACE_VERIFICATION,
@@ -254,11 +262,11 @@ class FusionPipeline(
         }
     }
 
-    /**
-     * Layer 5: Behavioral anomaly scoring via ML microservice.
-     */
     private fun scoreAnomaly(
         studentId: UUID,
+        timeOfDay: Double,
+        dayOfWeek: Int,
+        timestampEpoch: Double,
         latitude: Double,
         longitude: Double,
         faceSimilarity: Double?
@@ -270,19 +278,35 @@ class FusionPipeline(
                 val reason: String
             )
 
-            val now = java.time.LocalDateTime.now()
+            // Only train behavioral baseline from confirmed PRESENT scans so flagged/rejected attempts don't poison future scores
+            val historyFeatures = anomalyScanFeatureRepository
+                .findRecentVerifiedFeatures(studentId, PageRequest.of(0, 50))
+                .reversed()
+                .map {
+                    mapOf(
+                        "time_of_day" to it.timeOfDay,
+                        "day_of_week" to it.dayOfWeek,
+                        "location_lat" to it.locationLat,
+                        "location_lon" to it.locationLon,
+                        "face_similarity" to (it.faceSimilarity ?: 0.0),
+                        "timestamp_epoch" to it.createdAt.epochSecond.toDouble()
+                    )
+                }
+
             val response = mlServiceWebClient.post()
                 .uri("/api/anomaly/score")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(mapOf(
                     "student_id" to studentId.toString(),
                     "scan_features" to mapOf(
-                        "time_of_day" to (now.hour + now.minute / 60.0),
-                        "day_of_week" to (now.dayOfWeek.value - 1), // 0=Monday
+                        "time_of_day" to timeOfDay,
+                        "day_of_week" to dayOfWeek,
                         "location_lat" to latitude,
                         "location_lon" to longitude,
-                        "face_similarity" to (faceSimilarity ?: 0.0)
-                    )
+                        "face_similarity" to (faceSimilarity ?: 0.0),
+                        "timestamp_epoch" to timestampEpoch
+                    ),
+                    "history" to historyFeatures
                 ))
                 .retrieve()
                 .bodyToMono(AnomalyResponse::class.java)
@@ -307,7 +331,6 @@ class FusionPipeline(
             )
         } catch (ex: Exception) {
             log.warn("Anomaly scoring unavailable: {}", ex.message)
-            // If anomaly service is down, default to passing (don't block attendance)
             LayerResult(
                 layerName = LayerResult.LAYER_ANOMALY,
                 passed = true,
@@ -317,12 +340,6 @@ class FusionPipeline(
         }
     }
 
-    // ---- Utility Functions ----
-
-    /**
-     * Haversine formula to compute great-circle distance between two GPS points.
-     * Returns distance in meters.
-     */
     private fun haversineDistance(
         lat1: Double, lon1: Double,
         lat2: Double, lon2: Double
@@ -338,9 +355,6 @@ class FusionPipeline(
         return EARTH_RADIUS_METERS * c
     }
 
-    /**
-     * Convert a byte array (big-endian float32s) to a list of doubles.
-     */
     private fun bytesToFloats(bytes: ByteArray): List<Double> {
         val buffer = ByteBuffer.wrap(bytes)
         val floats = mutableListOf<Double>()

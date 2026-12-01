@@ -3,10 +3,13 @@ package com.secureattend.scan
 import com.secureattend.common.entity.*
 import com.secureattend.common.exception.*
 import com.secureattend.common.repository.*
+import com.secureattend.config.SecureAttendProperties
 import org.slf4j.LoggerFactory
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
 import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
 import org.springframework.messaging.simp.SimpMessagingTemplate
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.bind.annotation.*
@@ -51,10 +54,13 @@ class ScanController(
     private val scanRepository: ScanRepository,
     private val scanLayerResultRepository: ScanLayerResultRepository,
     private val reviewQueueRepository: ReviewQueueRepository,
+    private val facePhotoRepository: FacePhotoRepository,
+    private val anomalyScanFeatureRepository: AnomalyScanFeatureRepository,
     private val userRepository: UserRepository,
     private val courseRepository: CourseRepository,
     private val courseEnrollmentRepository: CourseEnrollmentRepository,
-    private val messagingTemplate: SimpMessagingTemplate
+    private val messagingTemplate: SimpMessagingTemplate,
+    private val props: SecureAttendProperties
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -89,8 +95,7 @@ class ScanController(
     }
 
     /**
-     * FR-8 through FR-13: The core attendance verification endpoint.
-     * Accepts all four signals, runs the fusion pipeline, persists result + per-layer audit.
+     * FR-8 through FR-13: Core attendance verification endpoint.
      */
     @PostMapping("/verify", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
     fun verify(
@@ -102,12 +107,13 @@ class ScanController(
     ): ScanResponse {
         val studentId = currentUserId()
 
-        // Determine session from QR token (peek — actual validation happens in pipeline)
-        // We need to extract sessionId first to check session status
-        val sessionId = extractSessionIdFromToken(qrToken)
-            ?: throw com.secureattend.common.exception.ValidationException("qrToken", "Invalid QR token format")
+        if (faceFrame.isEmpty) {
+            throw ValidationException("faceFrame", "Face capture image is required")
+        }
 
-        // Check session exists and is active (FR-7)
+        val sessionId = extractSessionIdFromToken(qrToken)
+            ?: throw ValidationException("qrToken", "Invalid QR token format")
+
         val session = sessionRepository.findById(sessionId)
             .orElseThrow { ResourceNotFoundException("Session", sessionId.toString()) }
 
@@ -115,17 +121,14 @@ class ScanController(
             throw SessionClosedException(sessionId.toString())
         }
 
-        // Check if student is enrolled in this course
         if (!courseEnrollmentRepository.existsByIdStudentIdAndIdCourseId(studentId, session.courseId)) {
             throw NotEnrolledException("You are not enrolled in this course.")
         }
 
-        // Check for duplicate attendance
         scanRepository.findAcceptedScan(sessionId, studentId)?.let {
             throw AlreadyAttendedException(sessionId.toString())
         }
 
-        // Build pipeline input
         val input = ScanInput(
             studentId = studentId,
             qrToken = qrToken,
@@ -135,31 +138,39 @@ class ScanController(
             faceFrameBytes = faceFrame.bytes
         )
 
-        // Execute fusion pipeline
         val fusionResult = fusionPipeline.execute(input, sessionId, session)
 
-        // Persist scan
-        val scan = scanRepository.save(
-            Scan(
-                sessionId = sessionId,
-                studentId = studentId,
-                finalStatus = fusionResult.finalStatus,
-                deviceFingerprint = deviceFingerprint,
-                locationLat = latitude,
-                locationLon = longitude
+        val scan = try {
+            scanRepository.save(
+                Scan(
+                    sessionId = sessionId,
+                    studentId = studentId,
+                    finalStatus = fusionResult.finalStatus,
+                    deviceFingerprint = deviceFingerprint,
+                    locationLat = latitude,
+                    locationLon = longitude
+                )
             )
-        )
-
-        // Save face selfie photo for visual verification / review queue
-        try {
-            val photoDir = java.io.File("./data/photos/scans")
-            if (!photoDir.exists()) photoDir.mkdirs()
-            java.io.File(photoDir, "${scan.id}.jpg").writeBytes(faceFrame.bytes)
-        } catch (e: Exception) {
-            log.warn("Could not save scan face photo to disk: {}", e.message)
+        } catch (ex: DataIntegrityViolationException) {
+            throw AlreadyAttendedException(sessionId.toString())
         }
 
-        // Persist per-layer results (FR-13, NFR-6)
+        // Persist review selfie in database when configured (survives stateless container restarts)
+        if (props.storage.saveReviewPhotos && fusionResult.finalStatus != ScanStatus.REJECTED) {
+            try {
+                facePhotoRepository.save(
+                    FacePhoto(
+                        photoType = FacePhotoType.SCAN,
+                        referenceId = scan.id!!,
+                        contentType = faceFrame.contentType ?: MediaType.IMAGE_JPEG_VALUE,
+                        imageBytes = faceFrame.bytes
+                    )
+                )
+            } catch (e: Exception) {
+                log.warn("Could not save scan face photo to database: {}", e.message)
+            }
+        }
+
         fusionResult.layerResults.forEach { layer ->
             scanLayerResultRepository.save(
                 ScanLayerResult(
@@ -172,7 +183,26 @@ class ScanController(
             )
         }
 
-        // If FLAGGED, add to review queue (FR-14)
+        // Persist anomaly features for future scans (replaces volatile ML RAM state)
+        fusionResult.recordedFeatures?.let { f ->
+            try {
+                anomalyScanFeatureRepository.save(
+                    AnomalyScanFeature(
+                        scanId = scan.id!!,
+                        studentId = studentId,
+                        timeOfDay = f.timeOfDay,
+                        dayOfWeek = f.dayOfWeek,
+                        locationLat = f.latitude,
+                        locationLon = f.longitude,
+                        faceSimilarity = f.faceSimilarity,
+                        anomalyScore = f.anomalyScore
+                    )
+                )
+            } catch (e: Exception) {
+                log.warn("Could not persist anomaly scan features: {}", e.message)
+            }
+        }
+
         if (fusionResult.finalStatus == ScanStatus.FLAGGED) {
             reviewQueueRepository.save(
                 ReviewQueueEntry(
@@ -183,7 +213,6 @@ class ScanController(
             log.info("[SCAN:{}] FLAGGED — reason: {}", scan.id, fusionResult.flaggedReason)
         }
 
-        // Broadcast scan result to live attendance feed
         val student = userRepository.findById(studentId).orElse(null)
         messagingTemplate.convertAndSend(
             "/topic/session/$sessionId/attendance",
@@ -208,29 +237,36 @@ class ScanController(
     }
 
     @GetMapping("/{scanId}/face-image", produces = [MediaType.IMAGE_JPEG_VALUE])
-    fun getScanFaceImage(@PathVariable scanId: UUID): org.springframework.http.ResponseEntity<ByteArray> {
-        val file = java.io.File("./data/photos/scans/$scanId.jpg")
-        if (!file.exists()) {
-            return org.springframework.http.ResponseEntity.notFound().build()
+    fun getScanFaceImage(@PathVariable scanId: UUID): ResponseEntity<ByteArray> {
+        val isAdmin = SecurityContextHolder.getContext().authentication.authorities.any {
+            it.authority == "ROLE_ADMIN"
         }
-        return org.springframework.http.ResponseEntity.ok()
-            .contentType(MediaType.IMAGE_JPEG)
-            .body(file.readBytes())
+        if (!isAdmin) {
+            val requesterId = currentUserId()
+            val scan = scanRepository.findById(scanId).orElse(null)
+                ?: return ResponseEntity.notFound().build()
+            val session = sessionRepository.findById(scan.sessionId).orElse(null)
+            val course = session?.let { courseRepository.findById(it.courseId).orElse(null) }
+            if (session == null || (session.facultyId != requesterId && course?.facultyId != requesterId)) {
+                throw ForbiddenException("You do not have access to this scan photo")
+            }
+        }
+        val photo = facePhotoRepository.findByPhotoTypeAndReferenceId(FacePhotoType.SCAN, scanId)
+            ?: return ResponseEntity.notFound().build()
+        return ResponseEntity.ok()
+            .contentType(MediaType.parseMediaType(photo.contentType))
+            .body(photo.imageBytes)
     }
 
-    /**
-     * Extract sessionId from QR token without full validation (for pre-checks).
-     */
     private fun extractSessionIdFromToken(token: String): UUID? {
         return try {
-            // Decode the JWT payload without verification just to get the session ID
             val parts = token.split(".")
             if (parts.size != 3) return null
             val payload = String(java.util.Base64.getUrlDecoder().decode(parts[1]))
             val mapper = com.fasterxml.jackson.databind.ObjectMapper()
             val claims = mapper.readTree(payload)
             UUID.fromString(claims.get("sid")?.asText())
-        } catch (ex: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
@@ -249,10 +285,16 @@ class ScanController(
 @RequestMapping("/api/sessions")
 class AttendanceController(
     private val sessionRepository: SessionRepository,
+    private val courseRepository: CourseRepository,
     private val scanRepository: ScanRepository,
     private val scanLayerResultRepository: ScanLayerResultRepository,
     private val userRepository: UserRepository
 ) {
+    private fun currentUserId(): UUID =
+        UUID.fromString(SecurityContextHolder.getContext().authentication.principal as String)
+
+    private fun isCurrentAdmin(): Boolean =
+        SecurityContextHolder.getContext().authentication.authorities.any { it.authority == "ROLE_ADMIN" }
 
     @GetMapping("/{sessionId}/attendance")
     fun getAttendance(
@@ -261,8 +303,16 @@ class AttendanceController(
         @RequestParam(defaultValue = "0") page: Int,
         @RequestParam(defaultValue = "50") size: Int
     ): Page<AttendanceListItem> {
-        sessionRepository.findById(sessionId)
+        val session = sessionRepository.findById(sessionId)
             .orElseThrow { ResourceNotFoundException("Session", sessionId.toString()) }
+
+        if (!isCurrentAdmin()) {
+            val requesterId = currentUserId()
+            val course = courseRepository.findById(session.courseId).orElse(null)
+            if (session.facultyId != requesterId && course?.facultyId != requesterId) {
+                throw ForbiddenException("You do not have access to this session's attendance")
+            }
+        }
 
         val pageable = PageRequest.of(page, size)
         val scans = if (status != null) {
