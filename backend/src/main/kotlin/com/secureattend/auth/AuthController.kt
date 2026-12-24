@@ -46,6 +46,11 @@ data class RefreshRequest(
     @field:NotBlank val refreshToken: String
 )
 
+data class ChangePasswordRequest(
+    @field:NotBlank val currentPassword: String,
+    @field:NotBlank @field:Size(min = 8) val newPassword: String
+)
+
 data class UserResponse(
     val id: UUID,
     val email: String,
@@ -58,6 +63,7 @@ data class UserResponse(
     val rollNo: String? = null,
     val fatherName: String? = null,
     val semester: Int? = null,
+    val profilePhotoVersion: Long? = null,
     val createdAt: Instant
 )
 
@@ -238,6 +244,26 @@ class AuthController(
         return user.toResponse()
     }
 
+    @PostMapping("/change-password")
+    fun changePassword(@Valid @RequestBody request: ChangePasswordRequest): Map<String, String> {
+        val principal = SecurityContextHolder.getContext().authentication?.principal as? String
+            ?: throw InvalidCredentialsException()
+        val userId = try {
+            UUID.fromString(principal)
+        } catch (_: Exception) {
+            throw InvalidCredentialsException()
+        }
+        val user = userRepository.findById(userId)
+            .orElseThrow { ResourceNotFoundException("User", userId.toString()) }
+        if (!passwordEncoder.matches(request.currentPassword, user.passwordHash)) {
+            throw InvalidCredentialsException()
+        }
+        user.passwordHash = passwordEncoder.encode(request.newPassword)
+        user.updatedAt = Instant.now()
+        userRepository.save(user)
+        return mapOf("message" to "Password changed successfully")
+    }
+
     private fun User.toResponse() = UserResponse(
         id = id!!,
         email = email,
@@ -250,6 +276,7 @@ class AuthController(
         rollNo = rollNo,
         fatherName = fatherName,
         semester = semester,
+        profilePhotoVersion = profilePhotoUpdatedAt?.toEpochMilli(),
         createdAt = createdAt
     )
 }

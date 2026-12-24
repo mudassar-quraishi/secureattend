@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.*
 import org.springframework.web.multipart.MultipartFile
 import java.time.Instant
 import java.util.UUID
+import kotlin.math.roundToInt
 
 // ---- Response DTOs ----
 
@@ -93,6 +94,70 @@ class ScanController(
                 }
             )
         }
+    }
+
+    @GetMapping("/my-dashboard")
+    fun getMyDashboard(): Map<String, Any> {
+        val studentId = currentUserId()
+        val enrollments = courseEnrollmentRepository.findByIdStudentId(studentId)
+        val courseIds = enrollments.map { it.id.courseId }
+        val courses = if (courseIds.isEmpty()) emptyList() else courseRepository.findAllById(courseIds).filter { it.isActive }
+
+        val studentScans = scanRepository.findByStudentId(studentId)
+        val presentSessionIds = studentScans.filter { it.finalStatus == ScanStatus.PRESENT }.map { it.sessionId }.toSet()
+        val flaggedSessionIds = studentScans.filter { it.finalStatus == ScanStatus.FLAGGED }.map { it.sessionId }.toSet()
+
+        var overallAttended = 0
+        var overallTotal = 0
+        val activeSessions = mutableListOf<Map<String, Any?>>()
+
+        val courseSummaries = courses.map { course ->
+            val cId = course.id!!
+            val sessions = sessionRepository.findByCourseIdOrderByStartedAtAsc(cId)
+            val total = sessions.size
+            val attended = sessions.count { it.id in presentSessionIds }
+            val flagged = sessions.count { it.id in flaggedSessionIds }
+            overallAttended += attended
+            overallTotal += total
+
+            val live = sessions.firstOrNull { it.status == SessionStatus.ACTIVE }
+            val faculty = course.facultyId?.let { userRepository.findById(it).orElse(null) }
+            if (live != null) {
+                activeSessions += mapOf(
+                    "sessionId" to live.id,
+                    "courseId" to cId,
+                    "courseCode" to course.code,
+                    "courseName" to course.name,
+                    "facultyName" to (faculty?.fullName ?: "Faculty"),
+                    "startedAt" to live.startedAt,
+                    "alreadyMarked" to (live.id in presentSessionIds || live.id in flaggedSessionIds)
+                )
+            }
+
+            val pct = if (total == 0) 100.0 else ((attended * 1000.0 / total).roundToInt() / 10.0)
+            mapOf(
+                "courseId" to cId,
+                "courseCode" to course.code,
+                "courseName" to course.name,
+                "branch" to (course.branch ?: ""),
+                "facultyName" to (faculty?.fullName ?: "Unassigned"),
+                "attendedSessions" to attended,
+                "flaggedSessions" to flagged,
+                "totalSessions" to total,
+                "attendancePercentage" to pct,
+                "hasActiveSession" to (live != null),
+                "activeSessionId" to live?.id
+            )
+        }
+
+        val overallPct = if (overallTotal == 0) 100.0 else ((overallAttended * 1000.0 / overallTotal).roundToInt() / 10.0)
+        return mapOf(
+            "overallPercentage" to overallPct,
+            "totalAttended" to overallAttended,
+            "totalSessions" to overallTotal,
+            "courses" to courseSummaries,
+            "activeSessions" to activeSessions
+        )
     }
 
     /**

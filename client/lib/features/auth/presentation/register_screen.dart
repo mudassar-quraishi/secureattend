@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../providers/auth_provider.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/theme/app_theme.dart';
+import 'widgets/kiet_campus_brand_panel.dart';
 
 class RegisterScreen extends ConsumerStatefulWidget {
   const RegisterScreen({super.key});
@@ -89,339 +90,522 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authStateProvider);
+    final isWide = MediaQuery.sizeOf(context).width >= 960;
     final isStudent = _selectedRole == 'STUDENT';
 
     return Scaffold(
       backgroundColor: AppTheme.canvasWhite,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: AppTheme.textObsidian),
-          onPressed: () => context.go('/login'),
-        ),
-      ),
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 480),
-              child: Container(
-                padding: const EdgeInsets.all(32),
-                decoration: AppTheme.glassDecoration(
-                  radius: 20,
-                  backgroundColor: Colors.white,
-                  borderColor: AppTheme.borderSilver,
-                ),
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Center(
-                        child: Column(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(
-                                gradient: const LinearGradient(
-                                  colors: [AppTheme.primaryColor, AppTheme.primaryDark],
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                ),
-                                borderRadius: BorderRadius.circular(16),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: AppTheme.primaryColor.withValues(alpha: 0.3),
-                                    blurRadius: 16,
-                                    offset: const Offset(0, 4),
-                                  ),
-                                ],
-                              ),
-                              child: const Icon(
-                                Icons.person_add_alt_1_outlined,
-                                size: 32,
-                                color: Colors.white,
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            Text(
-                              'Create Account',
-                              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                color: AppTheme.textObsidian,
-                                letterSpacing: -0.03,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              'Join SecureAttend Anti-Proxy Roster',
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: AppTheme.textMuted,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-
-                      // Role selector at top
-                      Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: AppTheme.surfacePlatinum,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: AppTheme.borderSilver),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: _RoleChip(
-                                label: 'Student',
-                                icon: Icons.school_outlined,
-                                selected: _selectedRole == 'STUDENT',
-                                onTap: () => setState(() => _selectedRole = 'STUDENT'),
-                              ),
-                            ),
-                            Expanded(
-                              child: _RoleChip(
-                                label: 'Faculty',
-                                icon: Icons.person_outline,
-                                selected: _selectedRole == 'FACULTY',
-                                onTap: () => setState(() => _selectedRole = 'FACULTY'),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-
-                    if (authState.error != null) ...[
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: AppTheme.errorColor.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppTheme.errorColor.withValues(alpha: 0.3)),
-                        ),
-                        child: Text(
-                          authState.error!,
-                          style: const TextStyle(color: AppTheme.errorColor, fontSize: 13),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-
-                    // Full Name
-                    TextFormField(
-                      controller: _nameController,
-                      textCapitalization: TextCapitalization.words,
-                      decoration: const InputDecoration(
-                        labelText: 'Full Name',
-                        hintText: 'Enter full name',
-                        prefixIcon: Icon(Icons.person_outline),
-                      ),
-                      validator: (v) => v?.trim().isEmpty == true ? 'Full name is required' : null,
+      body: Row(
+        children: [
+          if (isWide)
+            Expanded(
+              flex: 4,
+              child: KietCampusBrandPanel(
+                badgeText: 'CAMPUS ONBOARDING • KIET PORTAL',
+                headline: 'Institutional\nAccount Setup',
+                description:
+                    'Register with your official @kiet.edu credentials to join your department roster.',
+                extraContent: const Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _OnboardingStepRow(
+                      step: '01',
+                      title: 'Submit Academic Profile',
+                      subtitle: 'Provide official KIET email & roll/department details',
                     ),
-                    const SizedBox(height: 16),
-
-                    // Username
-                    TextFormField(
-                      controller: _usernameController,
-                      decoration: const InputDecoration(
-                        labelText: 'Username',
-                        hintText: 'Choose a unique username for login',
-                        prefixIcon: Icon(Icons.alternate_email),
-                        helperText: 'Letters, numbers, and underscores (3-30 chars)',
-                      ),
-                      validator: (v) {
-                        final val = v?.trim() ?? '';
-                        if (val.isEmpty) return 'Username is required';
-                        if (!RegExp(r'^[a-zA-Z0-9_]{3,30}$').hasMatch(val)) {
-                          return 'Must be 3-30 chars (letters, numbers, underscores only)';
-                        }
-                        return null;
-                      },
+                    SizedBox(height: 14),
+                    _OnboardingStepRow(
+                      step: '02',
+                      title: 'Admin Verification',
+                      subtitle: 'Accounts enter the approval queue for activation',
                     ),
-                    const SizedBox(height: 16),
-
-                    // Email
-                    TextFormField(
-                      controller: _emailController,
-                      keyboardType: TextInputType.emailAddress,
-                      decoration: InputDecoration(
-                        labelText: allowedEmailDomain.isNotEmpty
-                            ? (isStudent ? 'Student Email ($allowedEmailDomain)' : 'Faculty Email ($allowedEmailDomain)')
-                            : (isStudent ? 'Student Email' : 'Faculty Email'),
-                        hintText: allowedEmailDomain.isNotEmpty ? 'name$allowedEmailDomain' : 'name@institution.edu',
-                        prefixIcon: const Icon(Icons.email_outlined),
-                        helperText: allowedEmailDomain.isNotEmpty ? 'Must end with $allowedEmailDomain' : null,
-                      ),
-                      validator: (v) {
-                        final val = v?.trim().toLowerCase() ?? '';
-                        if (val.isEmpty) return 'Email is required';
-                        if (!val.contains('@') || val.indexOf('@') == 0) {
-                          return 'Enter a valid email address';
-                        }
-                        if (allowedEmailDomain.isNotEmpty && !val.endsWith(allowedEmailDomain.toLowerCase())) {
-                          return 'Email must end with $allowedEmailDomain';
-                        }
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 16),
-
-                    // Father's Name
-                    TextFormField(
-                      controller: _fatherNameController,
-                      textCapitalization: TextCapitalization.words,
-                      decoration: const InputDecoration(
-                        labelText: "Father's Name",
-                        hintText: "Enter father's name",
-                        prefixIcon: Icon(Icons.family_restroom_outlined),
-                      ),
-                      validator: (v) => v?.trim().isEmpty == true ? "Father's name is required" : null,
-                    ),
-                    const SizedBox(height: 16),
-
-                    // Branch Dropdown
-                    DropdownButtonFormField<String>(
-                      value: _selectedBranch,
-                      decoration: InputDecoration(
-                        labelText: isStudent ? 'Branch' : 'Department / Branch',
-                        prefixIcon: const Icon(Icons.account_tree_outlined),
-                      ),
-                      items: _branches
-                          .map((b) => DropdownMenuItem(value: b, child: Text(b)))
-                          .toList(),
-                      onChanged: (val) => setState(() => _selectedBranch = val),
-                      validator: (v) => v == null ? 'Please select your branch' : null,
-                    ),
-                    const SizedBox(height: 16),
-
-                    // Student-specific fields: Semester, Section & Roll Number
-                    if (isStudent) ...[
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // Semester
-                          Expanded(
-                            flex: 1,
-                            child: DropdownButtonFormField<int>(
-                              value: _selectedSemester,
-                              decoration: const InputDecoration(
-                                labelText: 'Semester',
-                                prefixIcon: Icon(Icons.school_outlined),
-                              ),
-                              items: _semesters
-                                  .map((s) => DropdownMenuItem(value: s, child: Text('Sem $s')))
-                                  .toList(),
-                              onChanged: (val) => setState(() => _selectedSemester = val),
-                              validator: (v) => v == null ? 'Select semester' : null,
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          // Section
-                          Expanded(
-                            flex: 1,
-                            child: DropdownButtonFormField<String>(
-                              value: _selectedSection,
-                              decoration: const InputDecoration(
-                                labelText: 'Section',
-                                prefixIcon: Icon(Icons.group_outlined),
-                              ),
-                              items: _sections
-                                  .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                                  .toList(),
-                              onChanged: (val) => setState(() => _selectedSection = val),
-                              validator: (v) => v == null ? 'Select section' : null,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      // Roll Number
-                      TextFormField(
-                        controller: _rollNoController,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                        decoration: const InputDecoration(
-                          labelText: 'University Roll No',
-                          hintText: 'e.g. 2100290100001',
-                          prefixIcon: Icon(Icons.badge_outlined),
-                        ),
-                        validator: (v) {
-                          final val = v?.trim() ?? '';
-                          if (val.isEmpty) return 'Roll number is required';
-                          if (!RegExp(r'^\d+$').hasMatch(val)) {
-                            return 'Roll number must be numerical only';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-
-                    // Password
-                    TextFormField(
-                      controller: _passwordController,
-                      obscureText: _obscurePassword,
-                      decoration: InputDecoration(
-                        labelText: 'Password',
-                        hintText: 'Min 8 characters',
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        suffixIcon: IconButton(
-                          icon: Icon(_obscurePassword ? Icons.visibility_off : Icons.visibility),
-                          onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                        ),
-                      ),
-                      validator: (v) {
-                        if (v == null || v.isEmpty) return 'Password is required';
-                        if (v.length < 8) return 'At least 8 characters';
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 28),
-
-                    // Submit Button
-                    SizedBox(
-                      width: double.infinity,
-                      height: 54,
-                      child: ElevatedButton(
-                        onPressed: authState.isLoading ? null : _handleRegister,
-                        style: ElevatedButton.styleFrom(
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                        ),
-                        child: authState.isLoading
-                            ? const SizedBox(
-                                height: 24, width: 24,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                              )
-                            : const Text('Create Account', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                      ),
+                    SizedBox(height: 14),
+                    _OnboardingStepRow(
+                      step: '03',
+                      title: 'Biometric & Device Lock',
+                      subtitle: 'Enroll 512-d face ID and bind your primary phone',
                     ),
                   ],
                 ),
+                footer: InkWell(
+                  onTap: () => context.go('/login'),
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.arrow_back_rounded, size: 16, color: Colors.white),
+                        SizedBox(width: 8),
+                        Text(
+                          'Back to Sign In',
+                          style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+          Expanded(
+            flex: 7,
+            child: KietDoodleBackground(
+              child: SafeArea(
+                child: LayoutBuilder(
+                  builder: (context, viewport) => SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: (viewport.maxHeight - 48).clamp(0, double.infinity),
+                      ),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 660),
+                          child: Container(
+                            padding: const EdgeInsets.all(28),
+                            decoration: AppTheme.glassDecoration(radius: 18, glow: true),
+                          child: Form(
+                            key: _formKey,
+                            child: LayoutBuilder(
+                              builder: (context, cardConstraints) {
+                                final twoCol = cardConstraints.maxWidth >= 500;
+                                return Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    // Card Header
+                                    Row(
+                                      children: [
+                                        if (!isWide) ...[
+                                          IconButton(
+                                            onPressed: () => context.go('/login'),
+                                            icon: const Icon(Icons.arrow_back_rounded, color: AppTheme.kietNavy),
+                                            tooltip: 'Back to Sign In',
+                                          ),
+                                          const SizedBox(width: 4),
+                                        ],
+                                        Container(
+                                          width: 42,
+                                          height: 42,
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.kietNavy.withValues(alpha: 0.1),
+                                            borderRadius: BorderRadius.circular(11),
+                                          ),
+                                          child: Icon(
+                                            isStudent ? Icons.school_outlined : Icons.badge_outlined,
+                                            color: AppTheme.kietNavy,
+                                            size: 22,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        const Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'Institutional Onboarding',
+                                                style: TextStyle(
+                                                  fontSize: 20,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: AppTheme.textObsidian,
+                                                  letterSpacing: -0.4,
+                                                ),
+                                              ),
+                                              Text(
+                                                'Create your KIET SecureAttend account (requires admin approval)',
+                                                style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 20),
+
+                                    // Segmented Role Pill Selector
+                                    Container(
+                                      padding: const EdgeInsets.all(4),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.surfacePlatinum,
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(color: AppTheme.borderSilver),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: _RolePillTab(
+                                              label: 'Student Registration',
+                                              icon: Icons.school_outlined,
+                                              selected: _selectedRole == 'STUDENT',
+                                              onTap: () => setState(() => _selectedRole = 'STUDENT'),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Expanded(
+                                            child: _RolePillTab(
+                                              label: 'Faculty Registration',
+                                              icon: Icons.badge_outlined,
+                                              selected: _selectedRole == 'FACULTY',
+                                              onTap: () => setState(() => _selectedRole = 'FACULTY'),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 20),
+
+                                    if (authState.error != null) ...[
+                                      Container(
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.errorColor.withValues(alpha: 0.08),
+                                          borderRadius: BorderRadius.circular(10),
+                                          border: Border.all(color: AppTheme.errorColor.withValues(alpha: 0.3)),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            const Icon(Icons.error_outline, color: AppTheme.errorColor, size: 18),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: Text(
+                                                authState.error!,
+                                                style: const TextStyle(
+                                                  color: AppTheme.errorColor,
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(height: 16),
+                                    ],
+
+                                    // Identity Row 1
+                                    _pair(
+                                      twoCol: twoCol,
+                                      left: TextFormField(
+                                        controller: _nameController,
+                                        textCapitalization: TextCapitalization.words,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Full Name *',
+                                          hintText: 'e.g. Aarav Verma',
+                                          prefixIcon: Icon(Icons.person_outline, size: 19),
+                                        ),
+                                        validator: (v) => v?.trim().isEmpty == true ? 'Full name is required' : null,
+                                      ),
+                                      right: TextFormField(
+                                        controller: _usernameController,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Username *',
+                                          hintText: '3-30 chars (A-Z, 0-9, _)',
+                                          prefixIcon: Icon(Icons.alternate_email, size: 19),
+                                        ),
+                                        validator: (v) {
+                                          final val = v?.trim() ?? '';
+                                          if (val.isEmpty) return 'Username is required';
+                                          if (!RegExp(r'^[a-zA-Z0-9_]{3,30}$').hasMatch(val)) {
+                                            return '3-30 chars (letters, numbers, _)';
+                                          }
+                                          return null;
+                                        },
+                                      ),
+                                    ),
+                                    const SizedBox(height: 14),
+
+                                    // Identity Row 2
+                                    _pair(
+                                      twoCol: twoCol,
+                                      left: TextFormField(
+                                        controller: _emailController,
+                                        keyboardType: TextInputType.emailAddress,
+                                        decoration: InputDecoration(
+                                          labelText: allowedEmailDomain.isNotEmpty
+                                              ? (isStudent
+                                                  ? 'Student Email ($allowedEmailDomain) *'
+                                                  : 'Faculty Email ($allowedEmailDomain) *')
+                                              : (isStudent ? 'Student Email *' : 'Faculty Email *'),
+                                          hintText: allowedEmailDomain.isNotEmpty
+                                              ? 'name$allowedEmailDomain'
+                                              : 'name@institution.edu',
+                                          prefixIcon: const Icon(Icons.email_outlined, size: 19),
+                                        ),
+                                        validator: (v) {
+                                          final val = v?.trim().toLowerCase() ?? '';
+                                          if (val.isEmpty) return 'Email is required';
+                                          if (!val.contains('@') || val.indexOf('@') == 0) {
+                                            return 'Enter a valid email address';
+                                          }
+                                          if (allowedEmailDomain.isNotEmpty &&
+                                              !val.endsWith(allowedEmailDomain.toLowerCase())) {
+                                            return 'Must end with $allowedEmailDomain';
+                                          }
+                                          return null;
+                                        },
+                                      ),
+                                      right: TextFormField(
+                                        controller: _passwordController,
+                                        obscureText: _obscurePassword,
+                                        decoration: InputDecoration(
+                                          labelText: 'Password *',
+                                          hintText: 'Minimum 8 characters',
+                                          prefixIcon: const Icon(Icons.lock_outline, size: 19),
+                                          suffixIcon: IconButton(
+                                            icon: Icon(
+                                              _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                                              size: 19,
+                                            ),
+                                            onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                                          ),
+                                        ),
+                                        validator: (v) {
+                                          if (v == null || v.isEmpty) return 'Password is required';
+                                          if (v.length < 8) return 'At least 8 characters';
+                                          return null;
+                                        },
+                                      ),
+                                    ),
+                                    const SizedBox(height: 14),
+
+                                    // Academic / Department Row 3
+                                    _pair(
+                                      twoCol: twoCol,
+                                      left: TextFormField(
+                                        controller: _fatherNameController,
+                                        textCapitalization: TextCapitalization.words,
+                                        decoration: const InputDecoration(
+                                          labelText: "Father's Name *",
+                                          hintText: "Enter father's name",
+                                          prefixIcon: Icon(Icons.family_restroom_outlined, size: 19),
+                                        ),
+                                        validator: (v) =>
+                                            v?.trim().isEmpty == true ? "Father's name is required" : null,
+                                      ),
+                                      right: DropdownButtonFormField<String>(
+                                        initialValue: _selectedBranch,
+                                        decoration: InputDecoration(
+                                          labelText: isStudent ? 'Branch *' : 'Department / Branch *',
+                                          prefixIcon: const Icon(Icons.account_tree_outlined, size: 19),
+                                        ),
+                                        items: _branches
+                                            .map((b) => DropdownMenuItem(value: b, child: Text(b)))
+                                            .toList(),
+                                        onChanged: (val) => setState(() => _selectedBranch = val),
+                                        validator: (v) => v == null ? 'Please select your branch' : null,
+                                      ),
+                                    ),
+
+                                    if (isStudent) ...[
+                                      const SizedBox(height: 14),
+                                      twoCol
+                                          ? Row(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Expanded(
+                                                  flex: 2,
+                                                  child: TextFormField(
+                                                    controller: _rollNoController,
+                                                    keyboardType: TextInputType.number,
+                                                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                                    decoration: const InputDecoration(
+                                                      labelText: 'University Roll No *',
+                                                      hintText: 'e.g. 2200290100001',
+                                                      prefixIcon: Icon(Icons.badge_outlined, size: 19),
+                                                    ),
+                                                    validator: (v) {
+                                                      final val = v?.trim() ?? '';
+                                                      if (val.isEmpty) return 'Roll number is required';
+                                                      if (!RegExp(r'^\d+$').hasMatch(val)) {
+                                                        return 'Digits only';
+                                                      }
+                                                      return null;
+                                                    },
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 12),
+                                                Expanded(
+                                                  child: DropdownButtonFormField<int>(
+                                                    initialValue: _selectedSemester,
+                                                    decoration: const InputDecoration(
+                                                      labelText: 'Sem *',
+                                                      prefixIcon: Icon(Icons.school_outlined, size: 18),
+                                                    ),
+                                                    items: _semesters
+                                                        .map((s) => DropdownMenuItem(value: s, child: Text('Sem $s')))
+                                                        .toList(),
+                                                    onChanged: (val) => setState(() => _selectedSemester = val),
+                                                    validator: (v) => v == null ? 'Select' : null,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 12),
+                                                Expanded(
+                                                  child: DropdownButtonFormField<String>(
+                                                    initialValue: _selectedSection,
+                                                    decoration: const InputDecoration(
+                                                      labelText: 'Sec *',
+                                                      prefixIcon: Icon(Icons.group_outlined, size: 18),
+                                                    ),
+                                                    items: _sections
+                                                        .map((s) => DropdownMenuItem(value: s, child: Text('Sec $s')))
+                                                        .toList(),
+                                                    onChanged: (val) => setState(() => _selectedSection = val),
+                                                    validator: (v) => v == null ? 'Select' : null,
+                                                  ),
+                                                ),
+                                              ],
+                                            )
+                                          : Column(
+                                              children: [
+                                                TextFormField(
+                                                  controller: _rollNoController,
+                                                  keyboardType: TextInputType.number,
+                                                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                                  decoration: const InputDecoration(
+                                                    labelText: 'University Roll No *',
+                                                    hintText: 'e.g. 2200290100001',
+                                                    prefixIcon: Icon(Icons.badge_outlined, size: 19),
+                                                  ),
+                                                  validator: (v) {
+                                                    final val = v?.trim() ?? '';
+                                                    if (val.isEmpty) return 'Roll number is required';
+                                                    if (!RegExp(r'^\d+$').hasMatch(val)) return 'Digits only';
+                                                    return null;
+                                                  },
+                                                ),
+                                                const SizedBox(height: 14),
+                                                Row(
+                                                  children: [
+                                                    Expanded(
+                                                      child: DropdownButtonFormField<int>(
+                                                        initialValue: _selectedSemester,
+                                                        decoration: const InputDecoration(labelText: 'Semester *'),
+                                                        items: _semesters
+                                                            .map((s) => DropdownMenuItem(value: s, child: Text('Sem $s')))
+                                                            .toList(),
+                                                        onChanged: (val) => setState(() => _selectedSemester = val),
+                                                        validator: (v) => v == null ? 'Select' : null,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 12),
+                                                    Expanded(
+                                                      child: DropdownButtonFormField<String>(
+                                                        initialValue: _selectedSection,
+                                                        decoration: const InputDecoration(labelText: 'Section *'),
+                                                        items: _sections
+                                                            .map((s) => DropdownMenuItem(value: s, child: Text('Sec $s')))
+                                                            .toList(),
+                                                        onChanged: (val) => setState(() => _selectedSection = val),
+                                                        validator: (v) => v == null ? 'Select' : null,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ],
+                                            ),
+                                    ],
+
+                                    const SizedBox(height: 22),
+
+                                    // Submit CTA
+                                    SizedBox(
+                                      height: 46,
+                                      child: ElevatedButton.icon(
+                                        onPressed: authState.isLoading ? null : _handleRegister,
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: isStudent ? AppTheme.kietOrange : AppTheme.kietNavy,
+                                          foregroundColor: Colors.white,
+                                        ),
+                                        icon: authState.isLoading
+                                            ? const SizedBox(
+                                                height: 18,
+                                                width: 18,
+                                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                              )
+                                            : const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                                        label: Text(
+                                          authState.isLoading
+                                              ? 'Submitting Registration...'
+                                              : (isStudent ? 'Create Student Account' : 'Create Faculty Account'),
+                                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+
+                                    Center(
+                                      child: TextButton(
+                                        onPressed: () => context.go('/login'),
+                                        child: RichText(
+                                          text: TextSpan(
+                                            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                                  fontSize: 13,
+                                                  color: AppTheme.textMuted,
+                                                ),
+                                            children: const [
+                                              TextSpan(text: 'Already have an institutional account? '),
+                                              TextSpan(
+                                                text: 'Sign In',
+                                                style: TextStyle(
+                                                  color: AppTheme.kietNavy,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
               ),
             ),
           ),
-        ),
-        ),
+        ],
       ),
+    );
+  }
+
+  Widget _pair({required bool twoCol, required Widget left, required Widget right}) {
+    if (!twoCol) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [left, const SizedBox(height: 14), right],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: left),
+        const SizedBox(width: 14),
+        Expanded(child: right),
+      ],
     );
   }
 }
 
-class _RoleChip extends StatelessWidget {
+class _RolePillTab extends StatelessWidget {
   final String label;
   final IconData icon;
   final bool selected;
   final VoidCallback onTap;
 
-  const _RoleChip({
+  const _RolePillTab({
     required this.label,
     required this.icon,
     required this.selected,
@@ -430,43 +614,91 @@ class _RoleChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return InkWell(
       onTap: onTap,
+      borderRadius: BorderRadius.circular(9),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(vertical: 12),
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
         decoration: BoxDecoration(
-          color: selected ? AppTheme.primaryColor : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
+          color: selected ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
           boxShadow: selected
               ? [
                   BoxShadow(
-                    color: AppTheme.primaryColor.withValues(alpha: 0.25),
-                    blurRadius: 8,
+                    color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+                    blurRadius: 6,
                     offset: const Offset(0, 2),
                   ),
                 ]
               : null,
         ),
-        child: Column(
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              icon,
-              color: selected ? Colors.white : AppTheme.textMuted,
-              size: 24,
-            ),
-            const SizedBox(height: 4),
+            Icon(icon, size: 17, color: selected ? AppTheme.kietNavy : AppTheme.textMuted),
+            const SizedBox(width: 8),
             Text(
               label,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: selected ? Colors.white : AppTheme.textObsidian,
-                fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                color: selected ? AppTheme.kietNavy : AppTheme.textMuted,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
                 fontSize: 13,
               ),
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _OnboardingStepRow extends StatelessWidget {
+  final String step;
+  final String title;
+  final String subtitle;
+
+  const _OnboardingStepRow({
+    required this.step,
+    required this.title,
+    required this.subtitle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
+          ),
+          child: Text(
+            step,
+            style: const TextStyle(color: AppTheme.kietOrange, fontWeight: FontWeight.w800, fontSize: 11),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
+              ),
+              Text(
+                subtitle,
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

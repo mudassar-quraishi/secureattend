@@ -6,7 +6,9 @@ import java.util.UUID
 
 enum class FacePhotoType {
     ENROLLED,
-    SCAN
+    SCAN,
+    PROFILE,
+    PROFILE_PENDING
 }
 
 @Entity

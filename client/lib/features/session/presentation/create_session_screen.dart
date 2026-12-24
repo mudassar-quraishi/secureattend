@@ -1,12 +1,15 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:go_router/go_router.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/erp_shell.dart';
 import '../../auth/providers/auth_provider.dart';
+import 'widgets/start_session_dialog.dart';
 
+/// Direct route fallback (/faculty/sessions/create) wrapped cleanly inside the Faculty ERP shell.
 class CreateSessionScreen extends ConsumerStatefulWidget {
   const CreateSessionScreen({super.key});
 
@@ -16,123 +19,25 @@ class CreateSessionScreen extends ConsumerStatefulWidget {
 
 class _CreateSessionScreenState extends ConsumerState<CreateSessionScreen> {
   final _formKey = GlobalKey<FormState>();
-  String? _selectedCourseId;
   final _latController = TextEditingController(text: '28.6139');
   final _lonController = TextEditingController(text: '77.2090');
   final _radiusController = TextEditingController(text: '100');
   final _rotationController = TextEditingController(text: '10');
+
+  String? _selectedCourseId;
+  String? _resolvedBranch;
+  String? _submitError;
+  String? _courseError;
   bool _isLoading = false;
   bool _isLoadingCourses = false;
-  String? _courseError;
+  bool _capturingLocation = false;
   List<Map<String, dynamic>> _courses = [];
 
   @override
   void initState() {
     super.initState();
+    _resolvedBranch = ref.read(authStateProvider).branch;
     _loadCourses();
-  }
-
-  Future<void> _loadCourses() async {
-    setState(() {
-      _isLoadingCourses = true;
-      _courseError = null;
-    });
-    try {
-      final authState = ref.read(authStateProvider);
-      final currentUserId = authState.userId;
-      final isFaculty = authState.role == 'FACULTY';
-
-      String? facultyBranch = authState.branch;
-      if (isFaculty && (facultyBranch == null || facultyBranch.trim().isEmpty)) {
-        try {
-          final me = await ref.read(apiClientProvider).getMe();
-          facultyBranch = me['branch'] as String?;
-        } catch (_) {}
-      }
-
-      final data = await ref.read(apiClientProvider).listCourses();
-      var list = List<Map<String, dynamic>>.from(data['content'] ?? []);
-
-      // Filter only active courses
-      list = list.where((c) => c['isActive'] != false).toList();
-
-      // If faculty: ONLY courses assigned to this faculty AND from the exact same branch
-      if (isFaculty && currentUserId != null) {
-        final targetBranch = facultyBranch?.trim().toUpperCase();
-        list = list.where((c) {
-          final isAssigned = c['facultyId'] == currentUserId;
-          final courseBranch = (c['branch'] as String?)?.trim().toUpperCase();
-          final isSameBranch = targetBranch != null && targetBranch.isNotEmpty && courseBranch == targetBranch;
-          return isAssigned && isSameBranch;
-        }).toList();
-      }
-
-      setState(() {
-        _courses = list;
-        if (list.length == 1) {
-          _selectedCourseId = list.first['id'] as String?;
-        } else if (_selectedCourseId != null && !list.any((c) => c['id'] == _selectedCourseId)) {
-          _selectedCourseId = null;
-        }
-      });
-    } catch (e) {
-      setState(() {
-        _courseError = e.toString();
-      });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to load courses: $e'),
-            backgroundColor: AppTheme.errorColor,
-            action: SnackBarAction(
-              label: 'Retry',
-              textColor: Colors.white,
-              onPressed: _loadCourses,
-            ),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isLoadingCourses = false);
-      }
-    }
-  }
-
-  Future<void> _useMyLocation() async {
-    try {
-      LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.deniedForever) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Location permission denied. Enable in device settings.')),
-          );
-        }
-        return;
-      }
-      final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
-      );
-      _latController.text = pos.latitude.toStringAsFixed(6);
-      _lonController.text = pos.longitude.toStringAsFixed(6);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Location captured!'),
-            backgroundColor: AppTheme.successColor,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not get location: $e')),
-        );
-      }
-    }
   }
 
   @override
@@ -144,218 +49,194 @@ class _CreateSessionScreenState extends ConsumerState<CreateSessionScreen> {
     super.dispose();
   }
 
+  Future<void> _loadCourses() async {
+    setState(() {
+      _isLoadingCourses = true;
+      _courseError = null;
+    });
+    try {
+      final api = ref.read(apiClientProvider);
+      final authState = ref.read(authStateProvider);
+      final currentUserId = authState.userId;
+      final isFaculty = authState.role == 'FACULTY';
+
+      String? facultyBranch = authState.branch;
+      if (isFaculty) {
+        try {
+          final me = await api.getMe();
+          facultyBranch = me['branch'] as String? ?? facultyBranch;
+        } catch (_) {}
+      }
+
+      final data = await api.listCourses(
+        facultyId: isFaculty ? currentUserId : null,
+        isActive: true,
+        size: 100,
+      );
+      var list = List<Map<String, dynamic>>.from(data['content'] ?? [])
+          .where((c) => c['isActive'] != false)
+          .toList();
+
+      if (isFaculty && currentUserId != null) {
+        final targetBranch = facultyBranch?.trim().toUpperCase();
+        list = list.where((c) {
+          final isAssigned = c['facultyId'] == currentUserId;
+          final courseBranch = (c['branch'] as String?)?.trim().toUpperCase();
+          final isSameBranch = targetBranch != null &&
+              targetBranch.isNotEmpty &&
+              courseBranch == targetBranch;
+          return isAssigned && isSameBranch;
+        }).toList();
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _resolvedBranch = facultyBranch;
+        _courses = list;
+        if (list.length == 1) {
+          _selectedCourseId = list.first['id'] as String?;
+        } else if (_selectedCourseId != null && !list.any((c) => c['id'] == _selectedCourseId)) {
+          _selectedCourseId = null;
+        }
+      });
+    } catch (e) {
+      if (mounted) setState(() => _courseError = 'Failed to load courses: $e');
+    } finally {
+      if (mounted) setState(() => _isLoadingCourses = false);
+    }
+  }
+
+  Future<void> _useMyLocation() async {
+    setState(() => _capturingLocation = true);
+    try {
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        if (mounted) setState(() => _submitError = 'Location permission denied.');
+        return;
+      }
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+      );
+      if (!mounted) return;
+      setState(() {
+        _latController.text = pos.latitude.toStringAsFixed(6);
+        _lonController.text = pos.longitude.toStringAsFixed(6);
+        _submitError = null;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _submitError = 'Could not get location: $e');
+    } finally {
+      if (mounted) setState(() => _capturingLocation = false);
+    }
+  }
+
   Future<void> _createSession() async {
     if (!_formKey.currentState!.validate() || _selectedCourseId == null) return;
-
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _submitError = null;
+    });
     try {
       await ref.read(apiClientProvider).createSession(
         courseId: _selectedCourseId!,
-        geofenceLat: double.parse(_latController.text),
-        geofenceLon: double.parse(_lonController.text),
-        geofenceRadiusMeters: int.parse(_radiusController.text),
-        qrRotationSeconds: int.parse(_rotationController.text),
+        geofenceLat: double.parse(_latController.text.trim()),
+        geofenceLon: double.parse(_lonController.text.trim()),
+        geofenceRadiusMeters: int.parse(_radiusController.text.trim()),
+        qrRotationSeconds: int.parse(_rotationController.text.trim()),
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Session created!'), backgroundColor: AppTheme.successColor),
+          const SnackBar(content: Text('Live attendance session started!'), backgroundColor: AppTheme.successColor),
         );
         context.go('/faculty/sessions');
       }
     } catch (e) {
-      String errorMessage = 'Failed: $e';
-      if (e is DioException && e.response?.data != null) {
-        final data = e.response?.data;
-        if (data is Map && data['message'] != null) {
-          errorMessage = data['message'].toString();
-        }
+      var msg = 'Failed: $e';
+      if (e is DioException && e.response?.data is Map) {
+        final m = (e.response!.data as Map)['message'];
+        if (m != null) msg = m.toString();
       }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(errorMessage), backgroundColor: AppTheme.errorColor),
-        );
-      }
+      if (mounted) setState(() => _submitError = msg);
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final authState = ref.watch(authStateProvider);
-    final isFaculty = authState.role == 'FACULTY';
-    final facultyBranch = authState.branch;
+    const navItems = [
+      ErpNavItem(id: 'sessions', label: 'Lecture Sessions', icon: Icons.sensors_rounded),
+      ErpNavItem(id: 'courses', label: 'My Courses & Matrix', icon: Icons.grid_on_rounded),
+      ErpNavItem(id: 'review', label: 'Biometric Review', icon: Icons.rate_review_outlined),
+    ];
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('New Session'),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
+    return ErpShell(
+      portalTitle: 'Faculty Portal',
+      breadcrumb: 'KIET SecureAttend Faculty / Start Attendance Session',
+      pageTitle: 'Start Attendance Session',
+      navItems: navItems,
+      selectedNavId: 'sessions',
+      onNavSelected: (_) => context.go('/faculty/sessions'),
+      headerActions: [
+        OutlinedButton.icon(
           onPressed: () => context.go('/faculty/sessions'),
-          tooltip: 'Back',
+          icon: const Icon(Icons.arrow_back_rounded, size: 16),
+          label: const Text('Back to Sessions'),
         ),
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 500),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Session Details', style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 24),
-
-                if (isFaculty && _courses.isEmpty && !_isLoadingCourses) ...[
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: AppTheme.warningColor.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppTheme.warningColor.withValues(alpha: 0.3)),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Icon(Icons.warning_amber_rounded, color: AppTheme.warningColor, size: 20),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            'Only active courses assigned to you from your branch (${facultyBranch ?? 'your department'}) can be conducted. Ask an admin to assign courses from your branch.',
-                            style: const TextStyle(color: AppTheme.warningColor, fontSize: 13),
-                          ),
-                        ),
-                      ],
-                    ),
+      ],
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Container(
+              padding: const EdgeInsets.all(26),
+              decoration: AppTheme.glassDecoration(radius: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  StartSessionFormBody(
+                    formKey: _formKey,
+                    courses: _courses,
+                    selectedCourseId: _selectedCourseId,
+                    resolvedBranch: _resolvedBranch,
+                    isFaculty: ref.watch(authStateProvider).role == 'FACULTY',
+                    isLoadingCourses: _isLoadingCourses,
+                    capturingLocation: _capturingLocation,
+                    courseError: _courseError,
+                    submitError: _submitError,
+                    latController: _latController,
+                    lonController: _lonController,
+                    radiusController: _radiusController,
+                    rotationController: _rotationController,
+                    onCourseChanged: (v) => setState(() => _selectedCourseId = v),
+                    onRefreshCourses: _loadCourses,
+                    onCaptureGps: _useMyLocation,
+                    onPresetRadius: (r) => setState(() => _radiusController.text = r),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 22),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      OutlinedButton(
+                        onPressed: () => context.go('/faculty/sessions'),
+                        child: const Text('Cancel'),
+                      ),
+                      const SizedBox(width: 10),
+                      ElevatedButton.icon(
+                        onPressed: (_isLoading || _courses.isEmpty) ? null : _createSession,
+                        style: ElevatedButton.styleFrom(backgroundColor: AppTheme.kietOrange),
+                        icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                        label: Text(_isLoading ? 'Starting...' : 'Launch Live Session'),
+                      ),
+                    ],
+                  ),
                 ],
-
-                // Course dropdown
-                DropdownButtonFormField<String>(
-                  initialValue: _courses.any((c) => c['id'] == _selectedCourseId) ? _selectedCourseId : null,
-                  decoration: InputDecoration(
-                    labelText: 'Course',
-                    hintText: _isLoadingCourses
-                        ? 'Loading courses...'
-                        : (_courses.isEmpty ? 'No eligible courses available' : 'Select a course'),
-                    prefixIcon: const Icon(Icons.book_outlined),
-                    suffixIcon: _isLoadingCourses
-                        ? const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          )
-                        : IconButton(
-                            icon: const Icon(Icons.refresh),
-                            tooltip: 'Refresh courses',
-                            onPressed: _loadCourses,
-                          ),
-                    helperText: _courses.isEmpty && !_isLoadingCourses
-                        ? (_courseError != null
-                            ? 'Error loading courses'
-                            : (isFaculty
-                                ? 'No courses assigned to you in your branch (${facultyBranch ?? 'N/A'}).'
-                                : 'No courses found. Create one in Admin dashboard.'))
-                        : (isFaculty && facultyBranch != null ? 'Showing courses assigned to you in $facultyBranch branch' : null),
-                    helperMaxLines: 2,
-                  ),
-                  items: _courses.map((c) => DropdownMenuItem(
-                    value: c['id'] as String,
-                    child: Text('${c['code']} — ${c['name']}${c['branch'] != null ? ' (${c['branch']})' : ''}'),
-                  )).toList(),
-                  onChanged: (v) => setState(() => _selectedCourseId = v),
-                  validator: (v) => v == null ? 'Select a course' : null,
-                ),
-                const SizedBox(height: 16),
-
-                Text('Geofence', style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 8),
-
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        controller: _latController,
-                        decoration: const InputDecoration(labelText: 'Latitude'),
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                        validator: (v) => v?.isEmpty == true ? 'Required' : null,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextFormField(
-                        controller: _lonController,
-                        decoration: const InputDecoration(labelText: 'Longitude'),
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                        validator: (v) => v?.isEmpty == true ? 'Required' : null,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Tooltip(
-                      message: 'Use my location',
-                      child: IconButton.filled(
-                        icon: const Icon(Icons.my_location),
-                        onPressed: _useMyLocation,
-                        style: IconButton.styleFrom(
-                          backgroundColor: AppTheme.primaryColor,
-                          foregroundColor: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-
-                TextFormField(
-                  controller: _radiusController,
-                  decoration: const InputDecoration(
-                    labelText: 'Radius (meters)',
-                    prefixIcon: Icon(Icons.radar),
-                    suffixText: 'm',
-                  ),
-                  keyboardType: TextInputType.number,
-                  validator: (v) {
-                    final n = int.tryParse(v ?? '');
-                    if (n == null || n < 10 || n > 1000) return '10–1000m';
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                TextFormField(
-                  controller: _rotationController,
-                  decoration: const InputDecoration(
-                    labelText: 'QR Rotation Interval',
-                    prefixIcon: Icon(Icons.timer),
-                    suffixText: 'seconds',
-                  ),
-                  keyboardType: TextInputType.number,
-                  validator: (v) {
-                    final n = int.tryParse(v ?? '');
-                    if (n == null || n < 5 || n > 60) return '5–60s';
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 32),
-
-                SizedBox(
-                  width: double.infinity,
-                  height: 56,
-                  child: ElevatedButton(
-                    onPressed: _isLoading ? null : _createSession,
-                    child: _isLoading
-                        ? const CircularProgressIndicator(color: Colors.white)
-                        : const Text('Create Session'),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),

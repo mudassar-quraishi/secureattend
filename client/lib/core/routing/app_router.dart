@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -12,32 +13,74 @@ import '../../features/review/presentation/review_queue_screen.dart';
 import '../../features/admin/presentation/admin_dashboard_screen.dart';
 import '../../features/auth/providers/auth_provider.dart';
 
+String defaultHomeForRole(String? role) {
+  switch (role) {
+    case 'STUDENT':
+      return '/student/scan';
+    case 'FACULTY':
+      return '/faculty/sessions';
+    case 'ADMIN':
+      return '/admin';
+    default:
+      return '/login';
+  }
+}
+
+class _AuthRouterRefresh extends ChangeNotifier {
+  _AuthRouterRefresh(Ref ref) {
+    ref.listen<AuthState>(authStateProvider, (prev, next) {
+      if (prev?.isLoggedIn != next.isLoggedIn ||
+          prev?.role != next.role ||
+          prev?.isInitialized != next.isInitialized) {
+        notifyListeners();
+      }
+    });
+  }
+}
+
 final appRouterProvider = Provider<GoRouter>((ref) {
-  final authState = ref.watch(authStateProvider);
+  final refreshNotifier = _AuthRouterRefresh(ref);
+  ref.onDispose(refreshNotifier.dispose);
+
+  String? pendingBootRoute;
 
   return GoRouter(
     initialLocation: '/login',
+    refreshListenable: refreshNotifier,
     redirect: (context, state) {
-      final isLoggedIn = authState.isLoggedIn;
-      final isAuthRoute = state.matchedLocation == '/login' ||
-          state.matchedLocation == '/register';
+      final authState = ref.read(authStateProvider);
+      final location = state.matchedLocation;
+      final isAuthRoute = location == '/login' || location == '/register';
 
-      if (!isLoggedIn && !isAuthRoute) return '/login';
-      if (isLoggedIn && isAuthRoute) {
-        switch (authState.role) {
-          case 'STUDENT':
-            return '/student/scan';
-          case 'FACULTY':
-            return '/faculty/sessions';
-          case 'ADMIN':
-            return '/admin';
-          default:
-            return '/login';
+      if (!authState.isLoggedIn) {
+        // Preserve deep links requested while stored auth state is still loading on boot.
+        if (!authState.isInitialized && !isAuthRoute && location != '/') {
+          pendingBootRoute ??= state.uri.toString();
+        } else if (authState.isInitialized) {
+          pendingBootRoute = null;
         }
+        return isAuthRoute ? null : '/login';
+      }
+
+      if (pendingBootRoute != null) {
+        final target = pendingBootRoute!;
+        pendingBootRoute = null;
+        if (target != location) {
+          return target;
+        }
+      }
+
+      if (isAuthRoute || location == '/') {
+        return defaultHomeForRole(authState.role);
       }
       return null;
     },
+    errorBuilder: (context, state) => const LoginScreen(),
     routes: [
+      GoRoute(
+        path: '/',
+        redirect: (context, state) => '/login',
+      ),
       // ---- Auth ----
       GoRoute(
         path: '/login',
@@ -61,7 +104,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       // ---- Faculty ----
       GoRoute(
         path: '/faculty/sessions',
-        builder: (context, state) => const SessionDashboardScreen(),
+        builder: (context, state) => SessionDashboardScreen(
+          initialTab: state.uri.queryParameters['tab'],
+        ),
       ),
       GoRoute(
         path: '/faculty/sessions/create',

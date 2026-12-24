@@ -9,6 +9,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:stomp_dart_client/stomp_dart_client.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/secureattend_logo.dart';
 
 /// FR-6: Display Mode — rotating QR token with live real-time attendance panel.
 /// Connects via STOMP WebSocket to:
@@ -822,7 +823,7 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.shield_outlined, color: AppTheme.textMuted, size: 15),
+          SecureAttendLogo(size: 20),
           SizedBox(width: 8),
           Text(
             'SecureAttend — Multi-Layer Biometric & Anti-Proxy Verification',

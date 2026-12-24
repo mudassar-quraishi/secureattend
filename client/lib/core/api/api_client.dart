@@ -172,7 +172,10 @@ class ApiClient {
     return response.data;
   }
 
+  final Map<String, Uint8List?> _photoBytesCache = {};
+
   Future<void> logout() async {
+    _photoBytesCache.clear();
     await _storage.delete(key: 'access_token');
     await _storage.delete(key: 'refresh_token');
   }
@@ -538,5 +541,252 @@ class ApiClient {
 
   Future<void> rejectUser(String userId) async {
     await _dio.delete('/admin/users/$userId/reject');
+  }
+
+  Future<void> resetUserDevice(String userId) async {
+    await _dio.delete('/admin/users/$userId/device');
+  }
+
+  Future<void> resetUserPassword(String userId, String newPassword) async {
+    await _dio.patch('/admin/users/$userId/password', data: {
+      'newPassword': newPassword,
+    });
+  }
+
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    await _dio.post('/auth/change-password', data: {
+      'currentPassword': currentPassword,
+      'newPassword': newPassword,
+    });
+  }
+
+  Future<Uint8List> downloadImportTemplate(String role) async {
+    final response = await _dio.get<List<int>>(
+      '/admin/users/import-template',
+      queryParameters: {'role': role},
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return Uint8List.fromList(response.data ?? const []);
+  }
+
+  Future<Map<String, dynamic>> importUsersExcel({
+    required List<int> bytes,
+    required String filename,
+    required String role,
+    String? defaultPassword,
+  }) async {
+    final formData = FormData.fromMap({
+      'file': MultipartFile.fromBytes(bytes, filename: filename),
+    });
+    final params = <String, dynamic>{'role': role};
+    if (defaultPassword != null && defaultPassword.trim().isNotEmpty) {
+      params['defaultPassword'] = defaultPassword.trim();
+    }
+    final response = await _dio.post(
+      '/admin/users/import',
+      queryParameters: params,
+      data: formData,
+    );
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
+  Future<Map<String, dynamic>> getAdminStats() async {
+    final response = await _dio.get('/admin/stats');
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
+  Future<Map<String, dynamic>> getCourseAttendanceMatrix(String courseId) async {
+    final response = await _dio.get('/admin/courses/$courseId/attendance-matrix');
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
+  Future<Uint8List> downloadCourseAttendanceExcel(String courseId) async {
+    final response = await _dio.get<List<int>>(
+      '/admin/courses/$courseId/attendance-export',
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return Uint8List.fromList(response.data ?? const []);
+  }
+
+  Future<List<Map<String, dynamic>>> getShortagesReport({
+    double threshold = 75.0,
+    String? branch,
+  }) async {
+    final params = <String, dynamic>{'threshold': threshold};
+    if (branch != null && branch.isNotEmpty) params['branch'] = branch;
+    final response = await _dio.get('/admin/reports/shortages', queryParameters: params);
+    return List<Map<String, dynamic>>.from(response.data ?? []);
+  }
+
+  Future<Uint8List> downloadShortagesExcel({
+    double threshold = 75.0,
+    String? branch,
+  }) async {
+    final params = <String, dynamic>{'threshold': threshold};
+    if (branch != null && branch.isNotEmpty) params['branch'] = branch;
+    final response = await _dio.get<List<int>>(
+      '/admin/reports/shortages/export',
+      queryParameters: params,
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return Uint8List.fromList(response.data ?? const []);
+  }
+
+  Future<Map<String, dynamic>> getStudentDashboard() async {
+    final response = await _dio.get('/scan/my-dashboard');
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
+  Future<Map<String, dynamic>> manualMarkAttendance({
+    required String sessionId,
+    required String studentId,
+    required String status,
+    String? notes,
+  }) async {
+    final response = await _dio.post('/review/manual-mark', data: {
+      'sessionId': sessionId,
+      'studentId': studentId,
+      'status': status,
+      if (notes != null && notes.isNotEmpty) 'notes': notes,
+    });
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
+  Future<List<Map<String, dynamic>>> getFacultyStudents({String? courseId}) async {
+    final params = <String, dynamic>{};
+    if (courseId != null && courseId.isNotEmpty) params['courseId'] = courseId;
+    final response = await _dio.get('/faculty/students', queryParameters: params);
+    return List<Map<String, dynamic>>.from(response.data ?? []);
+  }
+
+  Future<Map<String, dynamic>> getFacultyStudentDetail(String studentId) async {
+    final response = await _dio.get('/faculty/students/$studentId');
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
+  Future<void> unbindFacultyStudentDevice(String studentId, {String? deviceId}) async {
+    final params = <String, dynamic>{};
+    if (deviceId != null && deviceId.isNotEmpty) params['deviceId'] = deviceId;
+    await _dio.delete('/faculty/students/$studentId/device', queryParameters: params);
+  }
+
+  // ---- Profile & Profile Change Approvals ----
+
+  Future<Map<String, dynamic>> getMyProfile() async {
+    final response = await _dio.get('/profile/me');
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
+  Future<Map<String, dynamic>> updateMyProfile({
+    String? fullName,
+    String? username,
+    String? fatherName,
+    String? branch,
+    String? section,
+    String? rollNo,
+    int? semester,
+    String? profilePhotoBase64,
+    String? profilePhotoContentType,
+    bool removeProfilePhoto = false,
+  }) async {
+    final response = await _dio.put('/profile/me', data: {
+      if (fullName != null) 'fullName': fullName,
+      if (username != null) 'username': username,
+      if (fatherName != null) 'fatherName': fatherName,
+      if (branch != null) 'branch': branch,
+      if (section != null) 'section': section,
+      if (rollNo != null) 'rollNo': rollNo,
+      if (semester != null) 'semester': semester,
+      if (profilePhotoBase64 != null) 'profilePhotoBase64': profilePhotoBase64,
+      if (profilePhotoContentType != null) 'profilePhotoContentType': profilePhotoContentType,
+      if (removeProfilePhoto) 'removeProfilePhoto': true,
+    });
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
+  Future<Uint8List?> _fetchPhotoBytes(
+    String cacheKey,
+    String path, {
+    Map<String, dynamic>? queryParameters,
+  }) async {
+    if (_photoBytesCache.containsKey(cacheKey)) {
+      return _photoBytesCache[cacheKey];
+    }
+    try {
+      final response = await _dio.get<List<int>>(
+        path,
+        queryParameters: queryParameters,
+        options: Options(responseType: ResponseType.bytes),
+      );
+      final data = response.data;
+      final bytes = (data != null && data.isNotEmpty) ? Uint8List.fromList(data) : null;
+      _photoBytesCache[cacheKey] = bytes;
+      return bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Uint8List?> getProfilePhotoBytes(String userId, {int? version}) =>
+      _fetchPhotoBytes(
+        'profile_${userId}_${version ?? 0}',
+        '/profile/photo/$userId',
+        queryParameters: version != null ? {'v': version} : null,
+      );
+
+  Future<Uint8List?> getPendingProfilePhotoBytes(String requestId) =>
+      _fetchPhotoBytes(
+        'pending_$requestId',
+        '/profile/pending-photo/$requestId',
+      );
+
+  Future<Map<String, dynamic>> cancelMyProfileChange() async {
+    final response = await _dio.delete('/profile/pending');
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
+  Future<List<Map<String, dynamic>>> listAdminProfileChanges() async {
+    final response = await _dio.get('/admin/profile-changes');
+    return List<Map<String, dynamic>>.from(response.data ?? []);
+  }
+
+  Future<Map<String, dynamic>> approveAdminProfileChange(String requestId, {String? reviewNote}) async {
+    final response = await _dio.post(
+      '/admin/profile-changes/$requestId/approve',
+      data: reviewNote != null ? {'reviewNote': reviewNote} : null,
+    );
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
+  Future<Map<String, dynamic>> rejectAdminProfileChange(String requestId, {String? reviewNote}) async {
+    final response = await _dio.post(
+      '/admin/profile-changes/$requestId/reject',
+      data: reviewNote != null ? {'reviewNote': reviewNote} : null,
+    );
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
+  Future<List<Map<String, dynamic>>> listFacultyProfileChanges() async {
+    final response = await _dio.get('/faculty/profile-changes');
+    return List<Map<String, dynamic>>.from(response.data ?? []);
+  }
+
+  Future<Map<String, dynamic>> approveFacultyProfileChange(String requestId, {String? reviewNote}) async {
+    final response = await _dio.post(
+      '/faculty/profile-changes/$requestId/approve',
+      data: reviewNote != null ? {'reviewNote': reviewNote} : null,
+    );
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
+  Future<Map<String, dynamic>> rejectFacultyProfileChange(String requestId, {String? reviewNote}) async {
+    final response = await _dio.post(
+      '/faculty/profile-changes/$requestId/reject',
+      data: reviewNote != null ? {'reviewNote': reviewNote} : null,
+    );
+    return Map<String, dynamic>.from(response.data ?? {});
   }
 }

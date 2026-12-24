@@ -4,19 +4,27 @@ import com.secureattend.common.entity.Course
 import com.secureattend.common.entity.CourseEnrollment
 import com.secureattend.common.entity.CourseEnrollmentId
 import com.secureattend.common.entity.FacePhotoType
+import com.secureattend.common.entity.ScanStatus
+import com.secureattend.common.entity.SessionStatus
 import com.secureattend.common.entity.User
 import com.secureattend.common.entity.UserRole
 import com.secureattend.common.entity.UserStatus
+import com.secureattend.common.exception.ForbiddenException
 import com.secureattend.common.exception.ResourceAlreadyExistsException
 import com.secureattend.common.exception.ResourceNotFoundException
 import com.secureattend.common.repository.AnomalyScanFeatureRepository
 import com.secureattend.common.repository.CourseEnrollmentRepository
 import com.secureattend.common.repository.CourseRepository
+import com.secureattend.common.repository.DeviceRegistrationRepository
 import com.secureattend.common.repository.FaceEmbeddingRepository
 import com.secureattend.common.repository.FacePhotoRepository
-import com.secureattend.common.repository.DeviceRegistrationRepository
+import com.secureattend.common.repository.ProfileChangeRequestRepository
+import com.secureattend.common.repository.ReviewQueueRepository
+import com.secureattend.common.repository.ScanRepository
+import com.secureattend.common.repository.SessionRepository
 import com.secureattend.common.repository.UserRepository
 import com.secureattend.config.SecureAttendProperties
+import jakarta.persistence.criteria.Predicate
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Email
 import jakarta.validation.constraints.NotBlank
@@ -24,13 +32,23 @@ import jakarta.validation.constraints.Size
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
+import org.springframework.data.jpa.domain.Specification
+import org.springframework.http.ContentDisposition
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.*
+import org.springframework.web.multipart.MultipartFile
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.UUID
+import kotlin.math.roundToInt
 
 // ---- Course DTOs ----
 
@@ -159,7 +177,74 @@ data class UserListItem(
     val semester: Int? = null,
     val createdAt: Instant,
     val faceEnrolled: Boolean? = null,
-    val deviceRegistered: Boolean? = null
+    val deviceRegistered: Boolean? = null,
+    val profilePhotoVersion: Long? = null
+)
+
+data class ResetPasswordRequest(
+    @field:NotBlank @field:Size(min = 8) val newPassword: String
+)
+
+data class DailyAttendancePoint(
+    val date: String,
+    val present: Long,
+    val flagged: Long,
+    val rejected: Long
+)
+
+data class AdminDashboardStats(
+    val totalCourses: Long,
+    val activeCourses: Long,
+    val totalStudents: Long,
+    val totalFaculty: Long,
+    val totalAdmins: Long,
+    val pendingApprovals: Long,
+    val activeSessions: Long,
+    val totalSessions: Long,
+    val pendingReviews: Long,
+    val weeklyTrend: List<DailyAttendancePoint>
+)
+
+data class MatrixSessionColumn(
+    val sessionId: UUID,
+    val startedAt: Instant,
+    val status: SessionStatus
+)
+
+data class MatrixStudentRow(
+    val studentId: UUID,
+    val fullName: String,
+    val email: String,
+    val rollNo: String? = null,
+    val branch: String? = null,
+    val section: String? = null,
+    val marks: List<String>,
+    val attendedCount: Int,
+    val totalSessions: Int,
+    val attendancePercentage: Double
+)
+
+data class CourseAttendanceMatrixResponse(
+    val courseId: UUID,
+    val courseCode: String,
+    val courseName: String,
+    val branch: String? = null,
+    val sessions: List<MatrixSessionColumn>,
+    val students: List<MatrixStudentRow>
+)
+
+data class ShortageReportItem(
+    val studentId: UUID,
+    val studentName: String,
+    val studentEmail: String,
+    val rollNo: String? = null,
+    val branch: String? = null,
+    val courseId: UUID,
+    val courseCode: String,
+    val courseName: String,
+    val attendedCount: Int,
+    val totalSessions: Int,
+    val attendancePercentage: Double
 )
 
 // ---- Controller ----
@@ -174,6 +259,11 @@ class AdminController(
     private val facePhotoRepository: FacePhotoRepository,
     private val anomalyScanFeatureRepository: AnomalyScanFeatureRepository,
     private val deviceRegistrationRepository: DeviceRegistrationRepository,
+    private val sessionRepository: SessionRepository,
+    private val scanRepository: ScanRepository,
+    private val reviewQueueRepository: ReviewQueueRepository,
+    private val profileChangeRequestRepository: ProfileChangeRequestRepository,
+    private val excelImportExportService: ExcelImportExportService,
     private val passwordEncoder: PasswordEncoder,
     private val props: SecureAttendProperties
 ) {
@@ -181,6 +271,9 @@ class AdminController(
 
     private fun currentUserId(): UUID =
         UUID.fromString(SecurityContextHolder.getContext().authentication.principal as String)
+
+    private fun isCurrentAdmin(): Boolean =
+        SecurityContextHolder.getContext().authentication.authorities.any { it.authority == "ROLE_ADMIN" }
 
     // ---- Course CRUD ----
 
@@ -233,16 +326,23 @@ class AdminController(
         @RequestParam(defaultValue = "50") size: Int
     ): Page<CourseResponse> {
         val pageable = PageRequest.of(page, size)
-        val courses = courseRepository.filterCourses(
-            branch = if (branch.isNullOrBlank()) null else branch.trim(),
-            facultyId = facultyId,
-            semester = semester,
-            academicSession = if (academicSession.isNullOrBlank()) null else academicSession.trim(),
-            isActive = isActive,
-            search = if (search.isNullOrBlank()) null else search.trim(),
-            pageable = pageable
-        )
-        return courses.map { it.toResponse() }
+        val spec = Specification<Course> { root, _, cb ->
+            val predicates = mutableListOf<Predicate>()
+            branch?.trim()?.takeIf { it.isNotEmpty() }?.let { predicates += cb.equal(root.get<String>("branch"), it) }
+            facultyId?.let { predicates += cb.equal(root.get<UUID>("facultyId"), it) }
+            semester?.let { predicates += cb.equal(root.get<Int>("semester"), it) }
+            academicSession?.trim()?.takeIf { it.isNotEmpty() }?.let { predicates += cb.equal(root.get<String>("academicSession"), it) }
+            isActive?.let { predicates += cb.equal(root.get<Boolean>("isActive"), it) }
+            search?.trim()?.takeIf { it.isNotEmpty() }?.let { term ->
+                val pattern = "%${term.lowercase()}%"
+                predicates += cb.or(
+                    cb.like(cb.lower(root.get("code")), pattern),
+                    cb.like(cb.lower(root.get("name")), pattern)
+                )
+            }
+            cb.and(*predicates.toTypedArray())
+        }
+        return courseRepository.findAll(spec, pageable).map { it.toResponse() }
     }
 
     @PutMapping("/courses/{courseId}")
@@ -469,17 +569,24 @@ class AdminController(
         @RequestParam(defaultValue = "100") size: Int
     ): Page<UserListItem> {
         val pageable = PageRequest.of(page, size)
-
-        val users = userRepository.filterUsers(
-            role = role,
-            status = status,
-            branch = if (branch.isNullOrBlank()) null else branch.trim(),
-            semester = semester,
-            search = if (search.isNullOrBlank()) null else search.trim(),
-            pageable = pageable
-        )
-
-        return users.map { it.toListItem() }
+        val spec = Specification<User> { root, _, cb ->
+            val predicates = mutableListOf<Predicate>()
+            role?.let { predicates += cb.equal(root.get<UserRole>("role"), it) }
+            status?.let { predicates += cb.equal(root.get<UserStatus>("status"), it) }
+            branch?.trim()?.takeIf { it.isNotEmpty() }?.let { predicates += cb.equal(root.get<String>("branch"), it) }
+            semester?.let { predicates += cb.equal(root.get<Int>("semester"), it) }
+            search?.trim()?.takeIf { it.isNotEmpty() }?.let { term ->
+                val pattern = "%${term.lowercase()}%"
+                predicates += cb.or(
+                    cb.like(cb.lower(root.get("fullName")), pattern),
+                    cb.like(cb.lower(root.get("email")), pattern),
+                    cb.like(cb.lower(cb.coalesce(root.get<String>("username"), "")), pattern),
+                    cb.like(cb.lower(cb.coalesce(root.get<String>("rollNo"), "")), pattern)
+                )
+            }
+            cb.and(*predicates.toTypedArray())
+        }
+        return userRepository.findAll(spec, pageable).map { it.toListItem() }
     }
 
     @GetMapping("/users/{userId}")
@@ -654,6 +761,13 @@ class AdminController(
                 faceEmbeddingRepository.delete(it)
             }
             facePhotoRepository.deleteByPhotoTypeAndReferenceId(FacePhotoType.ENROLLED, userId)
+            facePhotoRepository.deleteByPhotoTypeAndReferenceId(FacePhotoType.PROFILE, userId)
+            profileChangeRequestRepository.findByUserIdOrderByCreatedAtDesc(userId).forEach { req ->
+                req.id?.let { reqId ->
+                    facePhotoRepository.deleteByPhotoTypeAndReferenceId(FacePhotoType.PROFILE_PENDING, reqId)
+                }
+                profileChangeRequestRepository.delete(req)
+            }
             anomalyScanFeatureRepository.deleteByStudentId(userId)
             // Remove course enrollments
             courseEnrollmentRepository.findByIdStudentId(userId).forEach {
@@ -714,6 +828,218 @@ class AdminController(
         log.info("Admin deactivated active device {} for user {}", activeDevice.id, userId)
     }
 
+    @PatchMapping("/users/{userId}/password")
+    fun resetUserPassword(
+        @PathVariable userId: UUID,
+        @Valid @RequestBody request: ResetPasswordRequest
+    ): Map<String, String> {
+        val user = userRepository.findById(userId)
+            .orElseThrow { ResourceNotFoundException("User", userId.toString()) }
+        user.passwordHash = passwordEncoder.encode(request.newPassword)
+        user.updatedAt = Instant.now()
+        userRepository.save(user)
+        log.info("Admin reset password for user {} ({})", user.email, userId)
+        return mapOf("message" to "Password updated successfully")
+    }
+
+    // ---- Excel Bulk Onboarding & Sample Templates ----
+
+    @GetMapping("/users/import-template")
+    fun downloadImportTemplate(@RequestParam(defaultValue = "STUDENT") role: UserRole): ResponseEntity<ByteArray> {
+        if (role == UserRole.ADMIN) {
+            throw com.secureattend.common.exception.ValidationException("role", "Sample template is supported for STUDENT and FACULTY only")
+        }
+        val bytes = excelImportExportService.generateImportTemplate(role)
+        val filename = if (role == UserRole.STUDENT) "student_import_template.xlsx" else "faculty_import_template.xlsx"
+        return xlsxResponse(bytes, filename)
+    }
+
+    @PostMapping("/users/import", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
+    fun importUsersFromExcel(
+        @RequestParam("file") file: MultipartFile,
+        @RequestParam(defaultValue = "STUDENT") role: UserRole,
+        @RequestParam(required = false) defaultPassword: String?
+    ): BulkImportResult {
+        if (file.isEmpty) {
+            throw com.secureattend.common.exception.ValidationException("file", "Please select a valid .xlsx or .csv file")
+        }
+        val result = excelImportExportService.importUsers(
+            bytes = file.bytes,
+            filename = file.originalFilename ?: "upload.xlsx",
+            role = role,
+            defaultPassword = defaultPassword
+        )
+        log.info("Admin Excel import (role={}): {} created, {} skipped out of {} rows",
+            role, result.createdCount, result.skippedCount, result.totalRows)
+        return result
+    }
+
+    // ---- Institutional Analytics, Matrix & Shortage Reports ----
+
+    @GetMapping("/stats")
+    fun getDashboardStats(): AdminDashboardStats {
+        val zone = ZoneId.of(props.anomaly.timezone)
+        val today = LocalDate.now(zone)
+        val sevenDaysAgo = today.minusDays(6).atStartOfDay(zone).toInstant()
+        val recentScans = scanRepository.findBySubmittedAtAfter(sevenDaysAgo)
+
+        val scansByDate = recentScans.groupBy { it.submittedAt.atZone(zone).toLocalDate() }
+        val trend = (0L..6L).map { offset ->
+            val d = today.minusDays(6 - offset)
+            val dayScans = scansByDate[d].orEmpty()
+            DailyAttendancePoint(
+                date = d.toString(),
+                present = dayScans.count { it.finalStatus == ScanStatus.PRESENT }.toLong(),
+                flagged = dayScans.count { it.finalStatus == ScanStatus.FLAGGED }.toLong(),
+                rejected = dayScans.count { it.finalStatus == ScanStatus.REJECTED }.toLong()
+            )
+        }
+
+        return AdminDashboardStats(
+            totalCourses = courseRepository.count(),
+            activeCourses = courseRepository.countByIsActiveTrue(),
+            totalStudents = userRepository.countByRole(UserRole.STUDENT),
+            totalFaculty = userRepository.countByRole(UserRole.FACULTY),
+            totalAdmins = userRepository.countByRole(UserRole.ADMIN),
+            pendingApprovals = userRepository.countByStatus(UserStatus.PENDING),
+            activeSessions = sessionRepository.countByStatus(SessionStatus.ACTIVE),
+            totalSessions = sessionRepository.count(),
+            pendingReviews = reviewQueueRepository.countByReviewDecisionIsNull(),
+            weeklyTrend = trend
+        )
+    }
+
+    @GetMapping("/courses/{courseId}/attendance-matrix")
+    fun getCourseAttendanceMatrix(@PathVariable courseId: UUID): CourseAttendanceMatrixResponse {
+        val course = courseRepository.findById(courseId)
+            .orElseThrow { ResourceNotFoundException("Course", courseId.toString()) }
+        if (!isCurrentAdmin() && course.facultyId != currentUserId()) {
+            throw ForbiddenException("You can only view the attendance matrix for your assigned courses")
+        }
+        return buildCourseMatrix(course)
+    }
+
+    @GetMapping("/courses/{courseId}/attendance-export")
+    fun exportCourseAttendance(@PathVariable courseId: UUID): ResponseEntity<ByteArray> {
+        val course = courseRepository.findById(courseId)
+            .orElseThrow { ResourceNotFoundException("Course", courseId.toString()) }
+        if (!isCurrentAdmin() && course.facultyId != currentUserId()) {
+            throw ForbiddenException("You can only export attendance for your assigned courses")
+        }
+        val matrix = buildCourseMatrix(course)
+        val bytes = excelImportExportService.generateCourseAttendanceWorkbook(course, matrix)
+        return xlsxResponse(bytes, "attendance_${course.code}.xlsx")
+    }
+
+    @GetMapping("/reports/shortages")
+    fun getShortagesReport(
+        @RequestParam(defaultValue = "75.0") threshold: Double,
+        @RequestParam(required = false) branch: String?
+    ): List<ShortageReportItem> {
+        return computeShortages(threshold, branch)
+    }
+
+    @GetMapping("/reports/shortages/export")
+    fun exportShortagesReport(
+        @RequestParam(defaultValue = "75.0") threshold: Double,
+        @RequestParam(required = false) branch: String?
+    ): ResponseEntity<ByteArray> {
+        val shortages = computeShortages(threshold, branch)
+        val bytes = excelImportExportService.generateShortagesWorkbook(shortages, threshold)
+        return xlsxResponse(bytes, "attendance_shortages_below_${threshold.toInt()}pct.xlsx")
+    }
+
+    private fun buildCourseMatrix(course: Course): CourseAttendanceMatrixResponse {
+        val courseId = course.id!!
+        val sessions = sessionRepository.findByCourseIdOrderByStartedAtAsc(courseId)
+        val sessionIds = sessions.mapNotNull { it.id }
+        val scans = if (sessionIds.isEmpty()) emptyList() else scanRepository.findBySessionIdIn(sessionIds)
+        val scanMap = scans.groupBy { it.studentId to it.sessionId }
+
+        val enrollments = courseEnrollmentRepository.findByIdCourseId(courseId)
+        val studentIds = enrollments.map { it.id.studentId }
+        val students = userRepository.findAllById(studentIds)
+            .sortedWith(compareBy({ it.rollNo ?: "" }, { it.fullName }))
+
+        val rows = students.map { st ->
+            val stId = st.id!!
+            var attended = 0
+            val marks = sessions.map { sess ->
+                val list = scanMap[stId to sess.id].orEmpty()
+                when {
+                    list.any { it.finalStatus == ScanStatus.PRESENT } -> {
+                        attended++
+                        "P"
+                    }
+                    list.any { it.finalStatus == ScanStatus.FLAGGED } -> "F"
+                    list.any { it.finalStatus == ScanStatus.REJECTED } -> "R"
+                    else -> "A"
+                }
+            }
+            val total = sessions.size
+            val pct = if (total == 0) 0.0 else ((attended * 1000.0 / total).roundToInt() / 10.0)
+            MatrixStudentRow(
+                studentId = stId,
+                fullName = st.fullName,
+                email = st.email,
+                rollNo = st.rollNo,
+                branch = st.branch,
+                section = st.section,
+                marks = marks,
+                attendedCount = attended,
+                totalSessions = total,
+                attendancePercentage = pct
+            )
+        }
+
+        return CourseAttendanceMatrixResponse(
+            courseId = courseId,
+            courseCode = course.code,
+            courseName = course.name,
+            branch = course.branch,
+            sessions = sessions.map { MatrixSessionColumn(it.id!!, it.startedAt, it.status) },
+            students = rows
+        )
+    }
+
+    private fun computeShortages(threshold: Double, branchFilter: String?): List<ShortageReportItem> {
+        val normalizedBranch = branchFilter?.trim()?.takeIf { it.isNotEmpty() }
+        val courses = courseRepository.findAll().filter {
+            it.isActive && (normalizedBranch == null || it.branch.equals(normalizedBranch, ignoreCase = true))
+        }
+        val items = mutableListOf<ShortageReportItem>()
+        for (course in courses) {
+            val matrix = buildCourseMatrix(course)
+            if (matrix.sessions.isEmpty()) continue
+            for (row in matrix.students) {
+                if (row.attendancePercentage < threshold) {
+                    items += ShortageReportItem(
+                        studentId = row.studentId,
+                        studentName = row.fullName,
+                        studentEmail = row.email,
+                        rollNo = row.rollNo,
+                        branch = row.branch,
+                        courseId = matrix.courseId,
+                        courseCode = matrix.courseCode,
+                        courseName = matrix.courseName,
+                        attendedCount = row.attendedCount,
+                        totalSessions = row.totalSessions,
+                        attendancePercentage = row.attendancePercentage
+                    )
+                }
+            }
+        }
+        return items.sortedWith(compareBy({ it.attendancePercentage }, { it.rollNo ?: "" }))
+    }
+
+    private fun xlsxResponse(bytes: ByteArray, filename: String): ResponseEntity<ByteArray> {
+        val headers = HttpHeaders().apply {
+            contentType = MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            contentDisposition = ContentDisposition.attachment().filename(filename).build()
+        }
+        return ResponseEntity(bytes, headers, HttpStatus.OK)
+    }
+
     private fun Course.toResponse(): CourseResponse {
         val faculty = facultyId?.let { userRepository.findById(it).orElse(null) }
         val enrolledCount = id?.let { courseEnrollmentRepository.countByIdCourseId(it) } ?: 0L
@@ -754,7 +1080,8 @@ class AdminController(
             semester = semester,
             createdAt = createdAt,
             faceEnrolled = faceEnrolled,
-            deviceRegistered = deviceRegistered
+            deviceRegistered = deviceRegistered,
+            profilePhotoVersion = profilePhotoUpdatedAt?.toEpochMilli()
         )
     }
 }

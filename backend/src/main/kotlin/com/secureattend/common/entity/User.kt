@@ -25,7 +25,7 @@ data class User(
     var passwordHash: String,
 
     @Column(name = "full_name", nullable = false)
-    val fullName: String,
+    var fullName: String,
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -49,6 +49,9 @@ data class User(
 
     @Column(nullable = true)
     var semester: Int? = null,
+
+    @Column(name = "profile_photo_updated_at", nullable = true)
+    var profilePhotoUpdatedAt: Instant? = null,
 
     @Column(name = "created_at", nullable = false)
     val createdAt: Instant = Instant.now(),

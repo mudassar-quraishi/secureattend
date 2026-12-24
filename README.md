@@ -23,32 +23,42 @@ SecureAttend replaces single-factor QR attendance with **four layered, determini
 
 ### Prerequisites
 - **JDK 17+** (for backend)
+- **Docker** or **PostgreSQL 15/16** (for database; optional H2 offline fallback available)
 - **Python 3.11+** (for ML service)
 - **Flutter 3.16+** (for client)
-- **PostgreSQL 15+** (or use H2 for dev)
 
-### 1. Backend (Spring Boot)
+### 1. Backend (Spring Boot + PostgreSQL)
 
+Start the local PostgreSQL 16 database container (first time or after reboot):
+```bash
+docker compose -f docker-compose.dev.yml up -d --wait
+```
+
+Then run the backend (Flyway migrations `V1` + `V2` run automatically):
 ```bash
 cd backend
 
-# Set environment variables (or use dev defaults)
+# Set environment variables (or use local PostgreSQL dev defaults)
 export JWT_SECRET="your-jwt-secret-min-32-characters!!"
 export QR_HMAC_SECRET="your-qr-hmac-secret-min-32-chars!!"
 export ADMIN_EMAIL="admin@secureattend.com"
 export ADMIN_PASSWORD="AdminPass123!"
 
-# Run with Gradle wrapper
+# Run with Gradle wrapper (connects to PostgreSQL on localhost:5433/secureattend)
 ./gradlew bootRun
 # Server starts on http://localhost:8080
 ```
 
-For PostgreSQL:
+To point at an external PostgreSQL instance instead, override `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD`:
 ```bash
 export DB_URL="jdbc:postgresql://localhost:5432/secureattend"
 export DB_USERNAME="postgres"
 export DB_PASSWORD="your-db-password"
-export DB_DRIVER="org.postgresql.Driver"
+```
+
+Or run offline without PostgreSQL using the embedded H2 profile:
+```bash
+./gradlew bootRun --args='--spring.profiles.active=h2'
 ```
 
 ### 2. ML Service (FastAPI)

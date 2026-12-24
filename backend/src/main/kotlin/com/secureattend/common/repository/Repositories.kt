@@ -4,71 +4,37 @@ import com.secureattend.common.entity.*
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
 import org.springframework.stereotype.Repository
+import java.time.Instant
 import java.util.UUID
 
 @Repository
-interface UserRepository : JpaRepository<User, UUID> {
+interface UserRepository : JpaRepository<User, UUID>, JpaSpecificationExecutor<User> {
     fun findByEmail(email: String): User?
     fun existsByEmail(email: String): Boolean
     fun findByUsername(username: String): User?
     fun existsByUsername(username: String): Boolean
+    fun countByRole(role: UserRole): Long
+    fun countByStatus(status: UserStatus): Long
     fun findByRole(role: UserRole, pageable: Pageable): Page<User>
     fun findByStatus(status: UserStatus, pageable: Pageable): Page<User>
     fun findByRole(role: UserRole): List<User>
     fun findByRoleAndStatus(role: UserRole, status: UserStatus): List<User>
     fun findByRoleAndStatusAndBranch(role: UserRole, status: UserStatus, branch: String): List<User>
 
-    @Query("""
-        SELECT u FROM User u 
-        WHERE (:role IS NULL OR u.role = :role)
-          AND (:status IS NULL OR u.status = :status)
-          AND (:branch IS NULL OR u.branch = :branch)
-          AND (:semester IS NULL OR u.semester = :semester)
-          AND (:search IS NULL OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :search, '%')) 
-               OR LOWER(u.email) LIKE LOWER(CONCAT('%', :search, '%'))
-               OR LOWER(COALESCE(u.username, '')) LIKE LOWER(CONCAT('%', :search, '%'))
-               OR LOWER(COALESCE(u.rollNo, '')) LIKE LOWER(CONCAT('%', :search, '%')))
-    """)
-    fun filterUsers(
-        @Param("role") role: UserRole?,
-        @Param("status") status: UserStatus?,
-        @Param("branch") branch: String?,
-        @Param("semester") semester: Int?,
-        @Param("search") search: String?,
-        pageable: Pageable
-    ): Page<User>
-
     @Query("SELECT u FROM User u WHERE u.role = :role AND (LOWER(u.fullName) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(u.email) LIKE LOWER(CONCAT('%', :search, '%')))")
     fun searchByRoleAndNameOrEmail(@Param("role") role: UserRole, @Param("search") search: String, pageable: Pageable): Page<User>
 }
 
 @Repository
-interface CourseRepository : JpaRepository<Course, UUID> {
+interface CourseRepository : JpaRepository<Course, UUID>, JpaSpecificationExecutor<Course> {
     fun findByCode(code: String): Course?
     fun existsByCode(code: String): Boolean
+    fun countByIsActiveTrue(): Long
     fun findByFacultyIdAndIsActiveTrue(facultyId: UUID): List<Course>
-
-    @Query("""
-        SELECT c FROM Course c 
-        WHERE (:branch IS NULL OR c.branch = :branch)
-          AND (:facultyId IS NULL OR c.facultyId = :facultyId)
-          AND (:semester IS NULL OR c.semester = :semester)
-          AND (:academicSession IS NULL OR c.academicSession = :academicSession)
-          AND (:isActive IS NULL OR c.isActive = :isActive)
-          AND (:search IS NULL OR LOWER(c.code) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(c.name) LIKE LOWER(CONCAT('%', :search, '%')))
-    """)
-    fun filterCourses(
-        @Param("branch") branch: String?,
-        @Param("facultyId") facultyId: UUID?,
-        @Param("semester") semester: Int?,
-        @Param("academicSession") academicSession: String?,
-        @Param("isActive") isActive: Boolean?,
-        @Param("search") search: String?,
-        pageable: Pageable
-    ): Page<Course>
 
     @Query("SELECT c FROM Course c WHERE LOWER(c.code) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(c.name) LIKE LOWER(CONCAT('%', :search, '%'))")
     fun search(@Param("search") search: String, pageable: Pageable): Page<Course>
@@ -77,6 +43,7 @@ interface CourseRepository : JpaRepository<Course, UUID> {
 @Repository
 interface CourseEnrollmentRepository : JpaRepository<CourseEnrollment, CourseEnrollmentId> {
     fun findByIdCourseId(courseId: UUID): List<CourseEnrollment>
+    fun findByIdCourseIdIn(courseIds: Collection<UUID>): List<CourseEnrollment>
     fun findByIdStudentId(studentId: UUID): List<CourseEnrollment>
     fun existsByIdStudentIdAndIdCourseId(studentId: UUID, courseId: UUID): Boolean
     fun countByIdCourseId(courseId: UUID): Long
@@ -120,7 +87,11 @@ interface AnomalyScanFeatureRepository : JpaRepository<AnomalyScanFeature, UUID>
 @Repository
 interface SessionRepository : JpaRepository<Session, UUID> {
     fun findByStatus(status: SessionStatus): List<Session>
+    fun countByStatus(status: SessionStatus): Long
     fun findByCourseIdAndStatus(courseId: UUID, status: SessionStatus): Session?
+    fun findByCourseIdOrderByStartedAtAsc(courseId: UUID): List<Session>
+    fun findByCourseIdIn(courseIds: Collection<UUID>): List<Session>
+    fun findByCourseIdInAndStatus(courseIds: Collection<UUID>, status: SessionStatus): List<Session>
     fun findByFacultyId(facultyId: UUID, pageable: Pageable): Page<Session>
     fun findByFacultyIdAndStatus(facultyId: UUID, status: SessionStatus, pageable: Pageable): Page<Session>
     fun findByFacultyIdAndCourseId(facultyId: UUID, courseId: UUID, pageable: Pageable): Page<Session>
@@ -134,6 +105,8 @@ interface SessionRepository : JpaRepository<Session, UUID> {
 interface ScanRepository : JpaRepository<Scan, UUID> {
     fun findBySessionId(sessionId: UUID, pageable: Pageable): Page<Scan>
     fun findBySessionIdAndFinalStatus(sessionId: UUID, status: ScanStatus, pageable: Pageable): Page<Scan>
+    fun findBySessionIdIn(sessionIds: Collection<UUID>): List<Scan>
+    fun findBySubmittedAtAfter(since: Instant): List<Scan>
     fun findByStudentId(studentId: UUID): List<Scan>
 
     @Query("SELECT s FROM Scan s WHERE s.sessionId = :sessionId AND s.studentId = :studentId AND s.finalStatus IN ('PRESENT', 'FLAGGED')")
@@ -160,6 +133,7 @@ interface ScanLayerResultRepository : JpaRepository<ScanLayerResult, UUID> {
 @Repository
 interface ReviewQueueRepository : JpaRepository<ReviewQueueEntry, UUID> {
     fun findByScanId(scanId: UUID): ReviewQueueEntry?
+    fun countByReviewDecisionIsNull(): Long
 
     @Query("SELECT r FROM ReviewQueueEntry r WHERE r.reviewDecision IS NULL ORDER BY r.flaggedAt DESC")
     fun findPending(pageable: Pageable): Page<ReviewQueueEntry>
@@ -174,12 +148,39 @@ interface ReviewQueueRepository : JpaRepository<ReviewQueueEntry, UUID> {
         JOIN Course c ON sess.courseId = c.id
         WHERE r.reviewDecision IS NULL
           AND (sess.facultyId = :facultyId OR c.facultyId = :facultyId)
-          AND (:sessionId IS NULL OR s.sessionId = :sessionId)
         ORDER BY r.flaggedAt DESC
     """)
     fun findPendingForFaculty(
         @Param("facultyId") facultyId: UUID,
-        @Param("sessionId") sessionId: UUID?,
         pageable: Pageable
     ): Page<ReviewQueueEntry>
+
+    @Query("""
+        SELECT r FROM ReviewQueueEntry r
+        JOIN Scan s ON r.scanId = s.id
+        JOIN Session sess ON s.sessionId = sess.id
+        JOIN Course c ON sess.courseId = c.id
+        WHERE r.reviewDecision IS NULL
+          AND (sess.facultyId = :facultyId OR c.facultyId = :facultyId)
+          AND s.sessionId = :sessionId
+        ORDER BY r.flaggedAt DESC
+    """)
+    fun findPendingForFacultyAndSession(
+        @Param("facultyId") facultyId: UUID,
+        @Param("sessionId") sessionId: UUID,
+        pageable: Pageable
+    ): Page<ReviewQueueEntry>
+}
+
+@Repository
+interface ProfileChangeRequestRepository : JpaRepository<ProfileChangeRequest, UUID> {
+    fun findByUserIdOrderByCreatedAtDesc(userId: UUID): List<ProfileChangeRequest>
+    fun findFirstByUserIdAndStatusOrderByCreatedAtDesc(userId: UUID, status: ProfileChangeStatus): ProfileChangeRequest?
+    fun findByStatusOrderByCreatedAtAsc(status: ProfileChangeStatus): List<ProfileChangeRequest>
+    fun findByStatusAndTargetRoleOrderByCreatedAtAsc(status: ProfileChangeStatus, targetRole: UserRole): List<ProfileChangeRequest>
+    fun findByStatusAndTargetRoleAndUserIdInOrderByCreatedAtAsc(
+        status: ProfileChangeStatus,
+        targetRole: UserRole,
+        userIds: Collection<UUID>
+    ): List<ProfileChangeRequest>
 }

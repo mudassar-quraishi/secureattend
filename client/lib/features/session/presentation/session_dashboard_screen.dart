@@ -8,33 +8,85 @@ import 'package:stomp_dart_client/stomp_dart_client.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/erp_shell.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../review/presentation/face_comparison_dialog.dart';
+import '../../shared/attendance_matrix_dialog.dart';
+import 'widgets/faculty_students_view.dart';
+import 'widgets/start_session_dialog.dart';
 
 class SessionDashboardScreen extends ConsumerStatefulWidget {
-  const SessionDashboardScreen({super.key});
+  final String? initialTab;
+
+  const SessionDashboardScreen({super.key, this.initialTab});
 
   @override
-  ConsumerState<SessionDashboardScreen> createState() => _SessionDashboardScreenState();
+  ConsumerState<SessionDashboardScreen> createState() =>
+      _SessionDashboardScreenState();
 }
 
 class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
   List<Map<String, dynamic>> _sessions = [];
+  List<Map<String, dynamic>> _myCourses = [];
+  List<Map<String, dynamic>> _students = [];
+  List<Map<String, dynamic>> _profileChangeRequests = [];
+  List<Map<String, dynamic>> _reviewQueue = [];
   bool _isLoading = true;
+  bool _loadingStudents = true;
+  String _selectedNav = 'sessions';
 
   @override
   void initState() {
     super.initState();
+    const allowedTabs = {
+      'sessions',
+      'courses',
+      'students',
+      'devices',
+      'review'
+    };
+    _selectedNav =
+        (widget.initialTab != null && allowedTabs.contains(widget.initialTab))
+            ? widget.initialTab!
+            : 'sessions';
     _tabController = TabController(length: 2, vsync: this);
-    _loadSessions();
+    _loadAll();
+  }
+
+  @override
+  void didUpdateWidget(covariant SessionDashboardScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialTab != oldWidget.initialTab &&
+        widget.initialTab != null) {
+      const allowedTabs = {
+        'sessions',
+        'courses',
+        'students',
+        'devices',
+        'review'
+      };
+      if (allowedTabs.contains(widget.initialTab)) {
+        setState(() => _selectedNav = widget.initialTab!);
+      }
+    }
   }
 
   @override
   void dispose() {
     _tabController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadAll() async {
+    await Future.wait([
+      _loadSessions(),
+      _loadMyCourses(),
+      _loadStudents(),
+      _loadProfileChangeRequests(),
+      _loadReviewQueue(),
+    ]);
   }
 
   Future<void> _loadSessions() async {
@@ -50,6 +102,156 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
     }
   }
 
+  Future<void> _loadMyCourses() async {
+    try {
+      final api = ref.read(apiClientProvider);
+      final authState = ref.read(authStateProvider);
+      String? userId = authState.userId;
+      String? role = authState.role;
+      if (userId == null) {
+        final me = await api.getMe();
+        userId = me['id'] as String?;
+        role = me['role'] as String?;
+      }
+      final data = await api.listCourses(
+        facultyId: role == 'FACULTY' ? userId : null,
+        isActive: true,
+        size: 100,
+      );
+      if (mounted) {
+        setState(() {
+          _myCourses = List<Map<String, dynamic>>.from(data['content'] ?? []);
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadStudents() async {
+    setState(() => _loadingStudents = true);
+    try {
+      final items = await ref.read(apiClientProvider).getFacultyStudents();
+      if (mounted) {
+        setState(() {
+          _students = items;
+          _loadingStudents = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingStudents = false);
+    }
+  }
+
+  Future<void> _loadProfileChangeRequests() async {
+    try {
+      final items = await ref.read(apiClientProvider).listFacultyProfileChanges();
+      if (mounted) {
+        setState(() => _profileChangeRequests = items);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _approveStudentProfileChange(Map<String, dynamic> req) async {
+    try {
+      await ref.read(apiClientProvider).approveFacultyProfileChange(req['id'] as String);
+      await Future.wait([_loadProfileChangeRequests(), _loadStudents()]);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Approved profile update for ${req['userFullName']}.'),
+            backgroundColor: AppTheme.successColor,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to approve: $e'), backgroundColor: AppTheme.errorColor),
+        );
+      }
+    }
+  }
+
+  Future<void> _rejectStudentProfileChange(Map<String, dynamic> req) async {
+    try {
+      await ref.read(apiClientProvider).rejectFacultyProfileChange(req['id'] as String);
+      await _loadProfileChangeRequests();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Rejected profile update for ${req['userFullName']}.'),
+            backgroundColor: AppTheme.warningColor,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to reject: $e'), backgroundColor: AppTheme.errorColor),
+        );
+      }
+    }
+  }
+
+  Future<void> _removeStudentDevice(Map<String, dynamic> student) async {
+    final dev = student['activeDevice'] as Map<String, dynamic>?;
+    final devName = dev?['deviceLabel'] as String? ?? 'registered device';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove Bound Device'),
+        content: Text(
+          'Unbind "$devName" for ${student['fullName']}?\n\nOnce removed, the student can register a new phone during their next setup.',
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          ElevatedButton(
+            style:
+                ElevatedButton.styleFrom(backgroundColor: AppTheme.errorColor),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove Binding'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await ref.read(apiClientProvider).unbindFacultyStudentDevice(
+            student['id'] as String,
+            deviceId: dev?['id'] as String?,
+          );
+      await _loadStudents();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Device binding removed for ${student['fullName']}.'),
+            backgroundColor: AppTheme.successColor,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text('Failed to remove binding: $e'),
+              backgroundColor: AppTheme.errorColor),
+        );
+      }
+    }
+  }
+
+  Future<void> _loadReviewQueue() async {
+    try {
+      final data = await ref.read(apiClientProvider).getReviewQueue();
+      if (mounted) {
+        setState(() {
+          _reviewQueue = List<Map<String, dynamic>>.from(data['content'] ?? []);
+        });
+      }
+    } catch (_) {}
+  }
+
   List<Map<String, dynamic>> get _activeSessions =>
       _sessions.where((s) => s['status'] == 'ACTIVE').toList();
   List<Map<String, dynamic>> get _closedSessions =>
@@ -57,96 +259,570 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
 
   @override
   Widget build(BuildContext context) {
-    final authState = ref.watch(authStateProvider);
     final activeCount = _activeSessions.length;
+    final reviewCount = _reviewQueue.length;
+    final boundDeviceCount =
+        _students.where((s) => s['deviceRegistered'] == true).length;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Sessions'),
-            Text(
-              authState.fullName ?? '',
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.normal, color: Colors.grey),
-            ),
-          ],
-        ),
-        actions: [
-          // Live dot if any active session
-          if (activeCount > 0)
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: AppTheme.successColor.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.successColor.withValues(alpha: 0.3)),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: const BoxDecoration(
-                          color: AppTheme.successColor,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        '$activeCount live',
-                        style: const TextStyle(color: AppTheme.successColor, fontSize: 12, fontWeight: FontWeight.w600),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          IconButton(
-            icon: const Icon(Icons.rate_review_outlined),
-            onPressed: () => context.go('/faculty/review'),
-            tooltip: 'Review Queue',
-          ),
-          IconButton(
-            icon: const Icon(Icons.logout),
-            onPressed: () {
-              ref.read(authStateProvider.notifier).logout();
-              context.go('/login');
-            },
-          ),
-        ],
-        bottom: TabBar(
-          controller: _tabController,
-          tabs: [
-            Tab(text: 'Active (${_activeSessions.length})'),
-            Tab(text: 'Closed (${_closedSessions.length})'),
-          ],
-        ),
+    final navItems = [
+      ErpNavItem(
+        id: 'sessions',
+        label: 'Overview',
+        icon: Icons.dashboard_outlined,
+        badge: activeCount > 0 ? '$activeCount Live' : null,
+        badgeColor: AppTheme.successColor,
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.go('/faculty/sessions/create'),
-        icon: const Icon(Icons.add),
-        label: const Text('New Session'),
-        backgroundColor: AppTheme.primaryColor,
-        foregroundColor: Colors.white,
+      ErpNavItem(
+        id: 'courses',
+        label: 'My Courses & Matrix',
+        icon: Icons.grid_on_rounded,
+        badge: '${_myCourses.length}',
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : TabBarView(
-              controller: _tabController,
-              children: [
-                _buildSessionList(_activeSessions, isActive: true),
-                _buildSessionList(_closedSessions, isActive: false),
-              ],
-            ),
+      ErpNavItem(
+        id: 'students',
+        label: 'My Students',
+        icon: Icons.groups_outlined,
+        badge: _profileChangeRequests.isNotEmpty
+            ? '${_profileChangeRequests.length} req'
+            : '${_students.length}',
+        badgeColor: _profileChangeRequests.isNotEmpty ? AppTheme.kietOrange : null,
+      ),
+      ErpNavItem(
+        id: 'devices',
+        label: 'Bound Devices',
+        icon: Icons.phonelink_lock_outlined,
+        badge: '$boundDeviceCount',
+        badgeColor: AppTheme.kietNavy,
+      ),
+      ErpNavItem(
+        id: 'review',
+        label: 'Biometric Review',
+        icon: Icons.rate_review_outlined,
+        badge: reviewCount > 0 ? '$reviewCount' : null,
+        badgeColor: AppTheme.kietOrange,
+      ),
+    ];
+
+    final currentMeta = navItems.firstWhere(
+      (n) => n.id == _selectedNav,
+      orElse: () => navItems.first,
+    );
+
+    return ErpShell(
+      portalTitle: 'Faculty Portal',
+      breadcrumb: 'KIET SecureAttend Faculty / ${currentMeta.label}',
+      pageTitle: currentMeta.label,
+      navItems: navItems,
+      selectedNavId: _selectedNav,
+      onNavSelected: (id) => setState(() => _selectedNav = id),
+      headerActions: [
+        ElevatedButton.icon(
+          onPressed: () =>
+              StartSessionDialog.show(context, onCreated: _loadAll),
+          style: ElevatedButton.styleFrom(backgroundColor: AppTheme.kietOrange),
+          icon: const Icon(Icons.add, size: 16),
+          label: const Text('Start Session'),
+        ),
+        const SizedBox(width: 6),
+        IconButton(
+          onPressed: _loadAll,
+          icon: const Icon(Icons.refresh_rounded, color: AppTheme.kietNavy),
+          tooltip: 'Refresh',
+        ),
+      ],
+      child: _buildSelectedBody(),
     );
   }
 
-  Widget _buildSessionList(List<Map<String, dynamic>> sessions, {required bool isActive}) {
+  Widget _buildSelectedBody() {
+    switch (_selectedNav) {
+      case 'courses':
+        return _buildCoursesMatrixView();
+      case 'students':
+        return FacultyStudentsView(
+          students: _students,
+          courses: _myCourses,
+          profileChangeRequests: _profileChangeRequests,
+          loading: _loadingStudents,
+          onRefresh: () {
+            _loadStudents();
+            _loadProfileChangeRequests();
+          },
+          onInspectStudent: (s) => FacultyStudentDetailDialog.show(
+            context,
+            studentId: s['id'] as String,
+            initialSummary: s,
+            onDeviceChanged: _loadStudents,
+          ),
+          onRemoveDevice: _removeStudentDevice,
+          onApproveProfileChange: _approveStudentProfileChange,
+          onRejectProfileChange: _rejectStudentProfileChange,
+        );
+      case 'devices':
+        return FacultyBoundDevicesView(
+          students: _students,
+          loading: _loadingStudents,
+          onRefresh: _loadStudents,
+          onInspectStudent: (s) => FacultyStudentDetailDialog.show(
+            context,
+            studentId: s['id'] as String,
+            initialSummary: s,
+            onDeviceChanged: _loadStudents,
+          ),
+          onRemoveDevice: _removeStudentDevice,
+        );
+      case 'review':
+        return _buildInlineReviewView();
+      case 'sessions':
+      default:
+        final boundCount =
+            _students.where((s) => s['deviceRegistered'] == true).length;
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final cols = constraints.maxWidth >= 980
+                          ? 4
+                          : constraints.maxWidth >= 600
+                              ? 2
+                              : 1;
+                      const gap = 14.0;
+                      final w =
+                          (constraints.maxWidth - (cols - 1) * gap) / cols;
+                      return Wrap(
+                        spacing: gap,
+                        runSpacing: gap,
+                        children: [
+                          SizedBox(
+                            width: w,
+                            child: ErpKpiCard(
+                              label: 'Live Lecture Sessions',
+                              value: '${_activeSessions.length}',
+                              tag: _activeSessions.isNotEmpty
+                                  ? 'STREAMING'
+                                  : 'IDLE',
+                              helper:
+                                  '${_closedSessions.length} completed this term',
+                              icon: Icons.sensors_rounded,
+                              accentColor: AppTheme.successColor,
+                            ),
+                          ),
+                          SizedBox(
+                            width: w,
+                            child: ErpKpiCard(
+                              label: 'My Assigned Courses',
+                              value: '${_myCourses.length}',
+                              tag: 'COURSES',
+                              helper: 'View matrix & Excel register',
+                              icon: Icons.menu_book_rounded,
+                              accentColor: AppTheme.kietNavy,
+                              onTap: () =>
+                                  setState(() => _selectedNav = 'courses'),
+                            ),
+                          ),
+                          SizedBox(
+                            width: w,
+                            child: ErpKpiCard(
+                              label: 'Assigned Students',
+                              value: '${_students.length}',
+                              tag: 'ROSTER',
+                              helper: '$boundCount device(s) bound',
+                              icon: Icons.groups_outlined,
+                              accentColor: AppTheme.kietNavy,
+                              onTap: () =>
+                                  setState(() => _selectedNav = 'students'),
+                            ),
+                          ),
+                          SizedBox(
+                            width: w,
+                            child: ErpKpiCard(
+                              label: 'Flagged Biometrics',
+                              value: '${_reviewQueue.length}',
+                              tag: _reviewQueue.isNotEmpty ? 'ACTION' : 'CLEAR',
+                              helper: 'Compare face verification queue',
+                              icon: Icons.rate_review_outlined,
+                              accentColor: AppTheme.kietOrange,
+                              onTap: () =>
+                                  setState(() => _selectedNav = 'review'),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      width: 340,
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surfacePlatinum,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.borderSilver),
+                      ),
+                      child: TabBar(
+                        controller: _tabController,
+                        dividerColor: Colors.transparent,
+                        indicatorSize: TabBarIndicatorSize.tab,
+                        indicator: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(9),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF0F172A)
+                                  .withValues(alpha: 0.06),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        labelColor: AppTheme.kietNavy,
+                        unselectedLabelColor: AppTheme.textMuted,
+                        labelStyle: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 13),
+                        tabs: [
+                          Tab(
+                              height: 36,
+                              text: 'Active (${_activeSessions.length})'),
+                          Tab(
+                              height: 36,
+                              text: 'Closed (${_closedSessions.length})'),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator())
+                  : TabBarView(
+                      controller: _tabController,
+                      children: [
+                        _buildSessionList(_activeSessions, isActive: true),
+                        _buildSessionList(_closedSessions, isActive: false),
+                      ],
+                    ),
+            ),
+          ],
+        );
+    }
+  }
+
+  Widget _buildCoursesMatrixView() {
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        Container(
+          decoration: AppTheme.glassDecoration(radius: 16),
+          clipBehavior: Clip.antiAlias,
+          child: _myCourses.isEmpty
+              ? const Padding(
+                  padding: EdgeInsets.all(44),
+                  child: Center(
+                    child: Text(
+                      'No courses are assigned to your faculty profile yet. Contact an admin to assign courses.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppTheme.textMuted),
+                    ),
+                  ),
+                )
+              : ErpResponsiveDataTable(
+                  minWidth: 800,
+                  columns: const [
+                    DataColumn(
+                        label: Text('Code',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 12.5))),
+                    DataColumn(
+                        label: Text('Course Name',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 12.5))),
+                    DataColumn(
+                        label: Text('Branch / Sem',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 12.5))),
+                    DataColumn(
+                        label: Text('Enrolled',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 12.5))),
+                    DataColumn(
+                        label: Text('Actions',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 12.5))),
+                  ],
+                  rows: _myCourses.map((c) {
+                    return DataRow(cells: [
+                      DataCell(
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: AppTheme.kietNavySoft,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '${c['code'] ?? ''}',
+                            style: const TextStyle(
+                              color: AppTheme.kietNavy,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ),
+                      DataCell(
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text('${c['name'] ?? ''}',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700)),
+                            Text(
+                              '${c['courseType'] ?? 'CORE'}${c['credits'] != null ? ' • ${c['credits']} Cr' : ''}',
+                              style: const TextStyle(
+                                  fontSize: 11.5, color: AppTheme.textMuted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      DataCell(Text(
+                          '${c['branch'] ?? '—'}${c['semester'] != null ? ' • Sem ${c['semester']}' : ''}')),
+                      DataCell(
+                        ErpStatusPill(
+                          text: '${c['enrolledCount'] ?? 0} students',
+                          color: AppTheme.kietNavy,
+                        ),
+                      ),
+                      DataCell(
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Tooltip(
+                              message:
+                                  'Open Attendance Register & Excel Export',
+                              child: SizedBox(
+                                height: 34,
+                                child: OutlinedButton.icon(
+                                  onPressed: () {
+                                    showDialog(
+                                      context: context,
+                                      builder: (_) => AttendanceMatrixDialog(
+                                        courseId: c['id'] as String,
+                                        courseCode: c['code'] as String? ?? '',
+                                        courseName: c['name'] as String? ?? '',
+                                      ),
+                                    );
+                                  },
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12),
+                                    minimumSize: const Size(0, 34),
+                                    side: const BorderSide(
+                                        color: AppTheme.borderSilver),
+                                  ),
+                                  icon: const Icon(Icons.grid_on_rounded,
+                                      size: 14, color: AppTheme.kietNavy),
+                                  label: const Text(
+                                    'Attendance Register',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              height: 34,
+                              child: ElevatedButton.icon(
+                                onPressed: () => StartSessionDialog.show(
+                                  context,
+                                  initialCourseId: c['id'] as String?,
+                                  onCreated: _loadAll,
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppTheme.kietNavy,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12),
+                                  minimumSize: const Size(0, 34),
+                                ),
+                                icon: const Icon(Icons.play_arrow_rounded,
+                                    size: 16),
+                                label: const Text(
+                                  'Start Lecture',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ]);
+                  }).toList(),
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildInlineReviewView() {
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Flagged Scans Pending Faculty Review (${_reviewQueue.length})',
+                style:
+                    const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+              ),
+            ),
+            SizedBox(
+              height: 38,
+              child: OutlinedButton.icon(
+                onPressed: () => context.go('/faculty/review'),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  minimumSize: const Size(0, 38),
+                ),
+                icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                label: const Text('Full Review Screen',
+                    style: TextStyle(fontSize: 12.5)),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        if (_reviewQueue.isEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 48),
+            decoration: AppTheme.glassDecoration(radius: 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 54,
+                  height: 54,
+                  decoration: BoxDecoration(
+                    color: AppTheme.successColor.withValues(alpha: 0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.verified_user_outlined,
+                      size: 26, color: AppTheme.successColor),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'No Flagged Biometric Scans',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.textObsidian,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'All attendance check-ins passed verification cleanly.',
+                  style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
+                ),
+              ],
+            ),
+          )
+        else
+          ..._reviewQueue.map((item) => Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(18),
+                decoration: AppTheme.glassDecoration(radius: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${item['studentName'] ?? 'Unknown'} (${item['courseCode'] ?? ''})',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 14),
+                          ),
+                        ),
+                        const ErpStatusPill(
+                            text: 'FLAGGED', color: AppTheme.kietOrange),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text('${item['flaggedReason'] ?? ''}',
+                        style: const TextStyle(
+                            color: AppTheme.textMuted, fontSize: 12.5)),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            FaceComparisonDialog.show(
+                              context,
+                              scanId: item['scanId'] as String,
+                              studentId: item['studentId'] as String,
+                              studentName:
+                                  item['studentName'] as String? ?? 'Student',
+                              studentEmail: item['studentEmail'] as String?,
+                              courseCode: item['courseCode'] as String?,
+                              flaggedReason: item['flaggedReason'] as String?,
+                              submittedAt: item['flaggedAt'] as String?,
+                              layerResults: (item['layerResults'] as List?)
+                                  ?.cast<Map<String, dynamic>>(),
+                              onReview: (decision) async {
+                                await ref.read(apiClientProvider).reviewScan(
+                                    item['scanId'] as String,
+                                    decision: decision);
+                                _loadReviewQueue();
+                              },
+                            );
+                          },
+                          icon: const Icon(Icons.compare_rounded, size: 16),
+                          label: const Text('Compare Face Photos'),
+                        ),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                              backgroundColor: AppTheme.successColor),
+                          onPressed: () async {
+                            await ref.read(apiClientProvider).reviewScan(
+                                item['scanId'] as String,
+                                decision: 'APPROVED');
+                            _loadReviewQueue();
+                          },
+                          child: const Text('Approve Present'),
+                        ),
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                              foregroundColor: AppTheme.errorColor),
+                          onPressed: () async {
+                            await ref.read(apiClientProvider).reviewScan(
+                                item['scanId'] as String,
+                                decision: 'REJECTED');
+                            _loadReviewQueue();
+                          },
+                          child: const Text('Reject Absent'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              )),
+      ],
+    );
+  }
+
+  Widget _buildSessionList(List<Map<String, dynamic>> sessions,
+      {required bool isActive}) {
     if (sessions.isEmpty) {
       return Center(
         child: Column(
@@ -164,7 +840,9 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
             ),
             const SizedBox(height: 8),
             Text(
-              isActive ? 'Tap + to start a new session' : 'Closed sessions will appear here',
+              isActive
+                  ? 'Tap + to start a new session'
+                  : 'Closed sessions will appear here',
               style: const TextStyle(color: Colors.grey),
             ),
           ],
@@ -180,7 +858,8 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
         itemBuilder: (context, index) => _SessionCard(
           session: sessions[index],
           isActive: isActive,
-          onDisplayTap: () => context.go('/faculty/display/${sessions[index]['id']}'),
+          onDisplayTap: () =>
+              context.go('/faculty/display/${sessions[index]['id']}'),
           onReviewTap: () => context.go('/faculty/review'),
           onRosterTap: () => _showAttendanceRoster(context, sessions[index]),
         ),
@@ -188,12 +867,11 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
     );
   }
 
-  void _showAttendanceRoster(BuildContext context, Map<String, dynamic> session) {
-    showModalBottomSheet(
+  void _showAttendanceRoster(
+      BuildContext context, Map<String, dynamic> session) {
+    showDialog(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => _AttendanceRosterModal(session: session),
+      builder: (_) => _AttendanceRosterModal(session: session),
     );
   }
 }
@@ -230,74 +908,32 @@ class _SessionCard extends StatelessWidget {
     final startedAt = _formatDate(session['startedAt'] as String?);
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isActive ? AppTheme.primaryColor.withValues(alpha: 0.5) : AppTheme.borderSilver,
-          width: 1,
-        ),
-        boxShadow: [
-          if (isActive)
-            BoxShadow(
-              color: AppTheme.primaryColor.withValues(alpha: 0.16),
-              blurRadius: 16,
-              offset: const Offset(0, 4),
-            ),
-          BoxShadow(
-            color: const Color(0xFF191919).withValues(alpha: 0.04),
-            offset: const Offset(0, 3),
-            blurRadius: 12,
-          ),
-        ],
+      margin: const EdgeInsets.fromLTRB(8, 0, 8, 14),
+      decoration: AppTheme.glassDecoration(
+        radius: 16,
+        borderColor:
+            isActive ? AppTheme.successColor.withValues(alpha: 0.45) : null,
+        glow: isActive,
       ),
       child: Padding(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // Header row
             Row(
               children: [
-                // Status pill
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: isActive ? AppTheme.primaryColor.withValues(alpha: 0.15) : Colors.white.withValues(alpha: 0.05),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: isActive ? AppTheme.primaryColor.withValues(alpha: 0.4) : const Color(0x22CED0CE),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: isActive ? AppTheme.primaryColor : Colors.grey,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        isActive ? 'LIVE' : 'CLOSED',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          color: isActive ? AppTheme.primaryColor : Colors.grey,
-                          letterSpacing: 1,
-                        ),
-                      ),
-                    ],
-                  ),
+                ErpStatusPill(
+                  text: isActive ? 'LIVE SESSION' : 'CLOSED',
+                  color: isActive ? AppTheme.successColor : AppTheme.textMuted,
                 ),
                 const Spacer(),
                 Text(
                   startedAt,
-                  style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                  style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: AppTheme.textMuted),
                 ),
               ],
             ),
@@ -308,60 +944,80 @@ class _SessionCard extends StatelessWidget {
               session['courseCode'] as String? ?? '',
               style: const TextStyle(
                 fontSize: 20,
-                fontWeight: FontWeight.bold,
+                fontWeight: FontWeight.w800,
                 color: AppTheme.textObsidian,
-                letterSpacing: 0.3,
+                letterSpacing: -0.3,
               ),
             ),
             const SizedBox(height: 3),
             Text(
               session['courseName'] as String? ?? '',
-              style: const TextStyle(color: AppTheme.textMuted, fontSize: 13),
+              style: const TextStyle(
+                  color: AppTheme.textMuted,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500),
             ),
             const SizedBox(height: 16),
 
             // Stats row
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
-                _infoBadge(Icons.people, '$count present', AppTheme.primaryColor),
-                const SizedBox(width: 8),
-                _infoBadge(Icons.timer_outlined, '${session['qrRotationSeconds'] ?? 10}s QR', AppTheme.borderSilver),
-                const SizedBox(width: 8),
-                _infoBadge(Icons.radar, '${session['geofenceRadiusMeters'] ?? '?'}m fence', AppTheme.borderSilver),
+                _infoBadge(
+                    Icons.people_outline, '$count present', AppTheme.kietNavy),
+                _infoBadge(
+                    Icons.timer_outlined,
+                    '${session['qrRotationSeconds'] ?? 10}s QR rotation',
+                    AppTheme.textMuted),
+                _infoBadge(
+                    Icons.radar,
+                    '${session['geofenceRadiusMeters'] ?? '?'}m fence',
+                    AppTheme.kietOrange),
               ],
             ),
             const SizedBox(height: 16),
 
-            // Actions (shadcn style)
+            // Actions
             if (isActive)
               Row(
                 children: [
                   Expanded(
-                    child: ElevatedButton.icon(
-                      icon: const Icon(Icons.tv, size: 16),
-                      label: const Text('Display QR'),
-                      onPressed: onDisplayTap,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.primaryColor,
-                        foregroundColor: AppTheme.textPureWhite,
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    child: SizedBox(
+                      height: 40,
+                      child: ElevatedButton.icon(
+                        icon: const Icon(Icons.qr_code_2_rounded, size: 17),
+                        label: const Text('Display QR'),
+                        onPressed: onDisplayTap,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.kietNavy,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          minimumSize: const Size(0, 40),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
                       ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.people_outline, size: 16),
-                      label: const Text('Roster'),
-                      onPressed: onRosterTap,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppTheme.textObsidian,
-                        backgroundColor: Colors.white,
-                        side: const BorderSide(color: AppTheme.borderSilver),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    child: SizedBox(
+                      height: 40,
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.groups_outlined, size: 17),
+                        label: const Text('Roster'),
+                        onPressed: onRosterTap,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.textObsidian,
+                          backgroundColor: Colors.white,
+                          minimumSize: const Size(0, 40),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          side: const BorderSide(color: AppTheme.borderSilver),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
                       ),
                     ),
                   ),
@@ -371,32 +1027,41 @@ class _SessionCard extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: ElevatedButton.icon(
-                      icon: const Icon(Icons.people_outline, size: 16),
-                      label: const Text('View Roster'),
-                      onPressed: onRosterTap,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: AppTheme.textObsidian,
-                        side: const BorderSide(color: AppTheme.borderSilver),
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    child: SizedBox(
+                      height: 40,
+                      child: ElevatedButton.icon(
+                        icon: const Icon(Icons.groups_outlined, size: 17),
+                        label: const Text('View Roster'),
+                        onPressed: onRosterTap,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.kietNavy,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          minimumSize: const Size(0, 40),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
                       ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.rate_review_outlined, size: 16),
-                      label: const Text('Review Queue'),
-                      onPressed: onReviewTap,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppTheme.textObsidian,
-                        backgroundColor: Colors.white,
-                        side: const BorderSide(color: AppTheme.borderSilver),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    child: SizedBox(
+                      height: 40,
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.rate_review_outlined, size: 16),
+                        label: const Text('Review Queue'),
+                        onPressed: onReviewTap,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.textObsidian,
+                          backgroundColor: Colors.white,
+                          minimumSize: const Size(0, 40),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          side: const BorderSide(color: AppTheme.borderSilver),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
                       ),
                     ),
                   ),
@@ -421,7 +1086,9 @@ class _SessionCard extends StatelessWidget {
         children: [
           Icon(icon, size: 12, color: color),
           const SizedBox(width: 5),
-          Text(label, style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w500)),
+          Text(label,
+              style: TextStyle(
+                  fontSize: 11, color: color, fontWeight: FontWeight.w500)),
         ],
       ),
     );
@@ -435,10 +1102,13 @@ class _AttendanceRosterModal extends ConsumerStatefulWidget {
   const _AttendanceRosterModal({required this.session});
 
   @override
-  ConsumerState<_AttendanceRosterModal> createState() => _AttendanceRosterModalState();
+  ConsumerState<_AttendanceRosterModal> createState() =>
+      _AttendanceRosterModalState();
 }
 
-class _AttendanceRosterModalState extends ConsumerState<_AttendanceRosterModal> {
+class _AttendanceRosterModalState
+    extends ConsumerState<_AttendanceRosterModal> {
+  final _searchController = TextEditingController();
   List<Map<String, dynamic>> _attendees = [];
   bool _isLoading = true;
   String _filter = 'ALL';
@@ -458,6 +1128,7 @@ class _AttendanceRosterModalState extends ConsumerState<_AttendanceRosterModal> 
 
   @override
   void dispose() {
+    _searchController.dispose();
     _stompClient?.deactivate();
     super.dispose();
   }
@@ -480,10 +1151,14 @@ class _AttendanceRosterModalState extends ConsumerState<_AttendanceRosterModal> 
                 try {
                   // Parse minimal JSON: {scanId, studentName, finalStatus, submittedAt}
                   final body = frame.body!;
-                  final nameMatch = RegExp(r'"studentName"\s*:\s*"([^"]+)"').firstMatch(body);
-                  final statusMatch = RegExp(r'"finalStatus"\s*:\s*"([^"]+)"').firstMatch(body);
-                  final timeMatch = RegExp(r'"submittedAt"\s*:\s*"([^"]+)"').firstMatch(body);
-                  final scanIdMatch = RegExp(r'"scanId"\s*:\s*"([^"]+)"').firstMatch(body);
+                  final nameMatch =
+                      RegExp(r'"studentName"\s*:\s*"([^"]+)"').firstMatch(body);
+                  final statusMatch =
+                      RegExp(r'"finalStatus"\s*:\s*"([^"]+)"').firstMatch(body);
+                  final timeMatch =
+                      RegExp(r'"submittedAt"\s*:\s*"([^"]+)"').firstMatch(body);
+                  final scanIdMatch =
+                      RegExp(r'"scanId"\s*:\s*"([^"]+)"').firstMatch(body);
 
                   if (nameMatch != null && statusMatch != null) {
                     final newEntry = {
@@ -550,7 +1225,8 @@ class _AttendanceRosterModalState extends ConsumerState<_AttendanceRosterModal> 
       final name = (a['studentName'] ?? '').toString().toLowerCase();
       final email = (a['studentEmail'] ?? '').toString().toLowerCase();
       final query = _searchQuery.toLowerCase();
-      final searchMatch = query.isEmpty || name.contains(query) || email.contains(query);
+      final searchMatch =
+          query.isEmpty || name.contains(query) || email.contains(query);
       return statusMatch && searchMatch;
     }).toList();
   }
@@ -566,7 +1242,8 @@ class _AttendanceRosterModalState extends ConsumerState<_AttendanceRosterModal> 
     final buffer = StringBuffer();
     buffer.writeln('Student Name,Student Email,Status,Submitted At');
     for (final a in _attendees) {
-      buffer.writeln('"${a['studentName'] ?? ''}","${a['studentEmail'] ?? ''}","${a['finalStatus'] ?? ''}","${a['submittedAt'] ?? ''}"');
+      buffer.writeln(
+          '"${a['studentName'] ?? ''}","${a['studentEmail'] ?? ''}","${a['finalStatus'] ?? ''}","${a['submittedAt'] ?? ''}"');
     }
 
     Clipboard.setData(ClipboardData(text: buffer.toString()));
@@ -596,109 +1273,97 @@ class _AttendanceRosterModalState extends ConsumerState<_AttendanceRosterModal> 
     final courseCode = widget.session['courseCode'] ?? 'Session';
     final courseName = widget.session['courseName'] ?? '';
     final isActive = widget.session['status'] == 'ACTIVE';
-    final presentCount = _attendees.where((a) => a['finalStatus'] == 'PRESENT').length;
-    final flaggedCount = _attendees.where((a) => a['finalStatus'] == 'FLAGGED').length;
-    final rejectedCount = _attendees.where((a) => a['finalStatus'] == 'REJECTED').length;
+    final presentCount =
+        _attendees.where((a) => a['finalStatus'] == 'PRESENT').length;
+    final flaggedCount =
+        _attendees.where((a) => a['finalStatus'] == 'FLAGGED').length;
+    final rejectedCount =
+        _attendees.where((a) => a['finalStatus'] == 'REJECTED').length;
 
-    return DraggableScrollableSheet(
-      initialChildSize: 0.85,
-      minChildSize: 0.5,
-      maxChildSize: 0.95,
-      builder: (_, scrollController) => Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          border: const Border(
-            top: BorderSide(color: AppTheme.borderSilver, width: 1),
-            left: BorderSide(color: AppTheme.borderSilver, width: 1),
-            right: BorderSide(color: AppTheme.borderSilver, width: 1),
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF191919).withValues(alpha: 0.1),
-              blurRadius: 32,
-              offset: const Offset(0, -8),
-            ),
-          ],
-        ),
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      backgroundColor: Colors.white,
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 780, maxHeight: 680),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Handle bar
-            Center(
-              child: Container(
-                margin: const EdgeInsets.only(top: 12, bottom: 8),
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppTheme.borderSilver.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-
-            // Header
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+            // Unified KIET Navy Header
+            Container(
+              color: AppTheme.kietNavy,
+              padding: const EdgeInsets.fromLTRB(20, 16, 14, 16),
               child: Row(
                 children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.groups_rounded,
+                        color: Colors.white, size: 20),
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
-                            Text(
-                              '$courseCode — Attendance Roster',
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: AppTheme.textObsidian,
+                            Flexible(
+                              child: Text(
+                                '$courseCode — Attendance Roster',
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
                               ),
                             ),
                             if (isActive) ...[
                               const SizedBox(width: 10),
-                              AnimatedContainer(
-                                duration: const Duration(milliseconds: 300),
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 9, vertical: 3),
                                 decoration: BoxDecoration(
                                   color: _isLive
-                                      ? AppTheme.primaryColor.withValues(alpha: 0.15)
-                                      : Colors.white.withValues(alpha: 0.05),
+                                      ? AppTheme.successColor
+                                          .withValues(alpha: 0.2)
+                                      : Colors.white.withValues(alpha: 0.12),
                                   borderRadius: BorderRadius.circular(20),
                                   border: Border.all(
                                     color: _isLive
-                                        ? AppTheme.primaryColor.withValues(alpha: 0.45)
-                                        : const Color(0x22CED0CE),
+                                        ? AppTheme.successColor
+                                            .withValues(alpha: 0.65)
+                                        : Colors.white.withValues(alpha: 0.25),
                                   ),
-                                  boxShadow: _isLive
-                                      ? [
-                                          BoxShadow(
-                                            color: AppTheme.primaryColor.withValues(alpha: 0.25),
-                                            blurRadius: 8,
-                                            spreadRadius: 1,
-                                          ),
-                                        ]
-                                      : null,
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Container(
-                                      width: 7,
-                                      height: 7,
+                                      width: 6,
+                                      height: 6,
                                       decoration: BoxDecoration(
-                                        color: _isLive ? AppTheme.primaryColor : Colors.grey,
+                                        color: _isLive
+                                            ? AppTheme.successColor
+                                            : Colors.white70,
                                         shape: BoxShape.circle,
                                       ),
                                     ),
                                     const SizedBox(width: 5),
                                     Text(
-                                      _isLive ? 'LIVE' : 'Connecting...',
+                                      _isLive ? 'LIVE' : 'Connecting',
                                       style: TextStyle(
                                         fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                        color: _isLive ? AppTheme.primaryColor : Colors.grey,
-                                        letterSpacing: 0.8,
+                                        fontWeight: FontWeight.w700,
+                                        color: _isLive
+                                            ? Colors.white
+                                            : Colors.white70,
+                                        letterSpacing: 0.6,
                                       ),
                                     ),
                                   ],
@@ -709,212 +1374,225 @@ class _AttendanceRosterModalState extends ConsumerState<_AttendanceRosterModal> 
                         ),
                         if (courseName.isNotEmpty) ...[
                           const SizedBox(height: 2),
-                          Text(courseName, style: const TextStyle(color: AppTheme.borderSilver, fontSize: 13)),
+                          Text(
+                            courseName,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.78),
+                              fontSize: 12.5,
+                            ),
+                          ),
                         ],
                       ],
                     ),
                   ),
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.download, size: 16),
-                    label: const Text('Export CSV'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.textObsidian,
-                      backgroundColor: Colors.white,
-                      side: const BorderSide(color: AppTheme.borderSilver),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    height: 36,
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.download_rounded, size: 15),
+                      label: const Text('Export CSV',
+                          style: TextStyle(fontSize: 12.5)),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        backgroundColor: Colors.white.withValues(alpha: 0.12),
+                        side: BorderSide(
+                            color: Colors.white.withValues(alpha: 0.28)),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        minimumSize: const Size(0, 36),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(9)),
+                      ),
+                      onPressed: _exportCsv,
                     ),
-                    onPressed: _exportCsv,
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded, color: Colors.white),
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
               ),
             ),
 
-            // Stat Bento Chips
+            // Clean ERP Stat Summary Strip
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
               child: Row(
                 children: [
                   _statChip('Present', '$presentCount', AppTheme.successColor),
-                  const SizedBox(width: 8),
-                  _statChip('Flagged', '$flaggedCount', AppTheme.primaryColor),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 10),
+                  _statChip('Flagged', '$flaggedCount', AppTheme.kietOrange),
+                  const SizedBox(width: 10),
                   _statChip('Rejected', '$rejectedCount', AppTheme.errorColor),
-                  const SizedBox(width: 8),
-                  _statChip('Total', '${_attendees.length}', AppTheme.borderSilver),
+                  const SizedBox(width: 10),
+                  _statChip('Total', '${_attendees.length}', AppTheme.kietNavy),
                 ],
               ),
             ),
 
-            // Search Bar & Filter Chips
+            // Unified Search & Segmented Filter Strip
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  TextField(
-                    style: const TextStyle(color: AppTheme.textObsidian, fontSize: 13),
-                    decoration: InputDecoration(
-                      hintText: 'Search by student name or email...',
-                      hintStyle: const TextStyle(color: Color(0x805F5E5E), fontSize: 13),
-                      prefixIcon: const Icon(Icons.search, size: 18, color: AppTheme.borderSilver),
-                      isDense: true,
-                      filled: true,
-                      fillColor: AppTheme.surfaceFrosted,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: const BorderSide(color: AppTheme.borderSilver),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: const BorderSide(color: AppTheme.borderSilver),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: const BorderSide(color: AppTheme.primaryColor, width: 1.5),
-                      ),
-                    ),
+                  ErpToolbarSearch(
+                    controller: _searchController,
+                    value: _searchQuery,
+                    hintText: 'Search by student name or email...',
                     onChanged: (v) => setState(() => _searchQuery = v),
                   ),
-                  const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: ['ALL', 'PRESENT', 'FLAGGED', 'REJECTED'].map((f) {
-                        final isSelected = _filter == f;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: ChoiceChip(
-                            label: Text(
-                              f,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: isSelected ? Colors.white : AppTheme.textObsidian,
-                              ),
-                            ),
-                            selected: isSelected,
-                            selectedColor: AppTheme.primaryColor,
-                            backgroundColor: Colors.white,
-                            side: BorderSide(
-                              color: isSelected ? AppTheme.primaryColor : AppTheme.borderSilver,
-                            ),
-                            onSelected: (_) => setState(() => _filter = f),
-                          ),
-                        );
-                      }).toList(),
-                    ),
+                  const SizedBox(height: 10),
+                  ErpSegmentedFilter<String>(
+                    value: _filter,
+                    options: [
+                      ErpToolbarOption(
+                          value: 'ALL', label: 'All (${_attendees.length})'),
+                      ErpToolbarOption(
+                          value: 'PRESENT', label: 'Present ($presentCount)'),
+                      ErpToolbarOption(
+                          value: 'FLAGGED', label: 'Flagged ($flaggedCount)'),
+                      ErpToolbarOption(
+                          value: 'REJECTED',
+                          label: 'Rejected ($rejectedCount)'),
+                    ],
+                    onChanged: (v) => setState(() => _filter = v),
                   ),
                 ],
               ),
             ),
-            const Divider(height: 1, color: Color(0x22CED0CE)),
+            const Divider(height: 1, color: AppTheme.borderSilver),
 
             // Attendees list
             Expanded(
               child: _isLoading
-                  ? const Center(child: CircularProgressIndicator(color: AppTheme.primaryColor))
+                  ? const Center(
+                      child:
+                          CircularProgressIndicator(color: AppTheme.kietNavy))
                   : _filteredAttendees.isEmpty
                       ? Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.person_off_outlined, size: 48, color: AppTheme.borderSilver.withValues(alpha: 0.4)),
-                              const SizedBox(height: 12),
-                              const Text('No attendees found', style: TextStyle(color: AppTheme.borderSilver, fontSize: 16)),
-                            ],
+                          child: Padding(
+                            padding: const EdgeInsets.all(32),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 54,
+                                  height: 54,
+                                  decoration: const BoxDecoration(
+                                    color: AppTheme.surfacePlatinum,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(Icons.groups_outlined,
+                                      size: 26, color: AppTheme.kietNavy),
+                                ),
+                                const SizedBox(height: 12),
+                                const Text(
+                                  'No attendees found',
+                                  style: TextStyle(
+                                    color: AppTheme.textObsidian,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                const Text(
+                                  'Verified check-ins and flagged attempts for this session will appear here.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                      color: AppTheme.textMuted,
+                                      fontSize: 12.5),
+                                ),
+                              ],
+                            ),
                           ),
                         )
                       : ListView.separated(
-                          controller: scrollController,
-                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 20, vertical: 14),
                           itemCount: _filteredAttendees.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 8),
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(height: 8),
                           itemBuilder: (context, index) {
                             final item = _filteredAttendees[index];
                             final name = item['studentName'] ?? 'Unknown';
                             final email = item['studentEmail'] ?? '';
-                            final status = item['finalStatus'] as String? ?? 'UNKNOWN';
+                            final status =
+                                item['finalStatus'] as String? ?? 'UNKNOWN';
                             final isFlagged = status.toUpperCase() == 'FLAGGED';
                             final time = item['submittedAt'] != null
-                                ? DateFormat('h:mm:ss a').format(DateTime.parse(item['submittedAt']).toLocal())
+                                ? DateFormat('h:mm:ss a').format(
+                                    DateTime.parse(item['submittedAt'])
+                                        .toLocal())
                                 : '';
-                            final layers = List<Map<String, dynamic>>.from(item['layerResults'] ?? []);
+                            final layers = List<Map<String, dynamic>>.from(
+                                item['layerResults'] ?? []);
 
                             return Container(
                               decoration: BoxDecoration(
                                 color: Colors.white,
-                                borderRadius: BorderRadius.circular(14),
+                                borderRadius: BorderRadius.circular(12),
                                 border: Border.all(
                                   color: isFlagged
-                                      ? AppTheme.primaryColor.withValues(alpha: 0.5)
+                                      ? AppTheme.kietOrange
+                                          .withValues(alpha: 0.5)
                                       : AppTheme.borderSilver,
                                   width: isFlagged ? 1.5 : 1,
                                 ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: const Color(0xFF191919).withValues(alpha: 0.03),
-                                    offset: const Offset(0, 2),
-                                    blurRadius: 8,
-                                  ),
-                                  if (isFlagged)
-                                    BoxShadow(
-                                      color: AppTheme.primaryColor.withValues(alpha: 0.12),
-                                      blurRadius: 12,
-                                      spreadRadius: 1,
-                                    ),
-                                ],
                               ),
                               child: Theme(
-                                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                                data: Theme.of(context)
+                                    .copyWith(dividerColor: Colors.transparent),
                                 child: ExpansionTile(
                                   leading: CircleAvatar(
-                                    backgroundColor: _statusColor(status).withValues(alpha: 0.15),
+                                    backgroundColor: _statusColor(status)
+                                        .withValues(alpha: 0.12),
                                     child: Text(
-                                      name.isNotEmpty ? name[0].toUpperCase() : '?',
-                                      style: TextStyle(color: _statusColor(status), fontWeight: FontWeight.bold),
+                                      name.isNotEmpty
+                                          ? name[0].toUpperCase()
+                                          : '?',
+                                      style: TextStyle(
+                                          color: _statusColor(status),
+                                          fontWeight: FontWeight.w700),
                                     ),
                                   ),
                                   title: Text(
                                     name,
-                                    style: const TextStyle(fontWeight: FontWeight.w600, color: AppTheme.textObsidian),
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: AppTheme.textObsidian),
                                   ),
                                   subtitle: Text(
-                                    '$email • $time',
-                                    style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                                    '$email${time.isNotEmpty ? ' • $time' : ''}',
+                                    style: const TextStyle(
+                                        fontSize: 12,
+                                        color: AppTheme.textMuted),
                                   ),
-                                  trailing: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: _statusColor(status).withValues(alpha: 0.15),
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(color: _statusColor(status).withValues(alpha: 0.3)),
-                                    ),
-                                    child: Text(
-                                      formatStatus(status),
-                                      style: TextStyle(
-                                        color: _statusColor(status),
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
+                                  trailing: ErpStatusPill(
+                                    text: formatStatus(status),
+                                    color: _statusColor(status),
                                   ),
                                   children: [
                                     Container(
                                       padding: const EdgeInsets.all(14),
-                                      margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                                      margin: const EdgeInsets.fromLTRB(
+                                          12, 0, 12, 12),
                                       decoration: BoxDecoration(
                                         color: AppTheme.surfaceFrosted,
                                         borderRadius: BorderRadius.circular(10),
-                                        border: Border.all(color: AppTheme.borderSilver),
+                                        border: Border.all(
+                                            color: AppTheme.borderSilver),
                                       ),
                                       child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
                                           const Text(
                                             'Verification Layer Breakdown:',
                                             style: TextStyle(
                                               fontSize: 12,
-                                              fontWeight: FontWeight.bold,
+                                              fontWeight: FontWeight.w700,
                                               color: AppTheme.textObsidian,
                                             ),
                                           ),
@@ -922,37 +1600,59 @@ class _AttendanceRosterModalState extends ConsumerState<_AttendanceRosterModal> 
                                           if (layers.isEmpty)
                                             const Text(
                                               'No layer telemetry recorded',
-                                              style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                                              style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  color: AppTheme.textMuted),
                                             )
                                           else
                                             ...layers.map((l) {
-                                              final passed = l['passed'] as bool? ?? false;
-                                              final layerName = l['layer']?.toString() ?? '';
-                                              final detail = l['detail']?.toString() ?? '';
+                                              final passed =
+                                                  l['passed'] as bool? ?? false;
+                                              final layerName =
+                                                  l['layer']?.toString() ?? '';
+                                              final detail =
+                                                  l['detail']?.toString() ?? '';
                                               return Padding(
-                                                padding: const EdgeInsets.symmetric(vertical: 3),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        vertical: 3),
                                                 child: Row(
                                                   children: [
                                                     Icon(
-                                                      passed ? Icons.check_circle : Icons.cancel,
+                                                      passed
+                                                          ? Icons.check_circle
+                                                          : Icons.cancel,
                                                       size: 14,
-                                                      color: passed ? AppTheme.successColor : AppTheme.errorColor,
+                                                      color: passed
+                                                          ? AppTheme
+                                                              .successColor
+                                                          : AppTheme.errorColor,
                                                     ),
                                                     const SizedBox(width: 8),
                                                     Text(
-                                                      formatLayerName(layerName),
+                                                      formatLayerName(
+                                                          layerName),
                                                       style: const TextStyle(
                                                         fontSize: 12,
-                                                        fontWeight: FontWeight.w600,
-                                                        color: AppTheme.textObsidian,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        color: AppTheme
+                                                            .textObsidian,
                                                       ),
                                                     ),
                                                     const SizedBox(width: 8),
                                                     Expanded(
                                                       child: Text(
-                                                        formatLayerDetail(layerName, detail, l['score'] as num?),
-                                                        style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                                                        overflow: TextOverflow.ellipsis,
+                                                        formatLayerDetail(
+                                                            layerName,
+                                                            detail,
+                                                            l['score'] as num?),
+                                                        style: const TextStyle(
+                                                            fontSize: 11.5,
+                                                            color: AppTheme
+                                                                .textMuted),
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
                                                       ),
                                                     ),
                                                   ],
@@ -960,44 +1660,68 @@ class _AttendanceRosterModalState extends ConsumerState<_AttendanceRosterModal> 
                                               );
                                             }),
                                           const SizedBox(height: 12),
-                                          // Face comparison and manual override button
                                           Align(
                                             alignment: Alignment.centerRight,
-                                            child: ElevatedButton.icon(
-                                              icon: const Icon(Icons.face_retouching_natural_rounded, size: 16),
-                                              label: const Text('Compare Face Images & Review'),
-                                              style: ElevatedButton.styleFrom(
-                                                backgroundColor: isFlagged
-                                                    ? AppTheme.primaryColor
-                                                    : const Color(0xFF2A2A2A),
-                                                foregroundColor: Colors.white,
-                                                side: BorderSide(
-                                                  color: isFlagged
-                                                      ? AppTheme.primaryDark
-                                                      : const Color(0x33CED0CE),
+                                            child: SizedBox(
+                                              height: 38,
+                                              child: ElevatedButton.icon(
+                                                icon: const Icon(
+                                                    Icons
+                                                        .face_retouching_natural_rounded,
+                                                    size: 16),
+                                                label: const Text(
+                                                    'Compare Face Images & Review'),
+                                                style: ElevatedButton.styleFrom(
+                                                  backgroundColor: isFlagged
+                                                      ? AppTheme.kietOrange
+                                                      : AppTheme.kietNavy,
+                                                  foregroundColor: Colors.white,
+                                                  elevation: 0,
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      horizontal: 14),
+                                                  minimumSize:
+                                                      const Size(0, 38),
+                                                  textStyle: const TextStyle(
+                                                      fontSize: 12.5,
+                                                      fontWeight:
+                                                          FontWeight.w600),
+                                                  shape: RoundedRectangleBorder(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              10)),
                                                 ),
-                                                elevation: 0,
-                                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                                                textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                                onPressed: () {
+                                                  final rawReason =
+                                                      item['flaggedReason']
+                                                          ?.toString();
+                                                  FaceComparisonDialog.show(
+                                                    context,
+                                                    scanId: item['scanId']
+                                                            ?.toString() ??
+                                                        '',
+                                                    studentId: item['studentId']
+                                                            ?.toString() ??
+                                                        '',
+                                                    studentName: name,
+                                                    studentEmail: email,
+                                                    courseCode: null,
+                                                    flaggedReason: rawReason !=
+                                                            null
+                                                        ? formatFlaggedReason(
+                                                            rawReason)
+                                                        : (status == 'FLAGGED'
+                                                            ? 'Flagged for verification'
+                                                            : null),
+                                                    submittedAt:
+                                                        item['submittedAt']
+                                                            ?.toString(),
+                                                    layerResults: layers,
+                                                    onReview: (_) =>
+                                                        _loadAttendance(),
+                                                  );
+                                                },
                                               ),
-                                              onPressed: () {
-                                                final rawReason = item['flaggedReason']?.toString();
-                                                FaceComparisonDialog.show(
-                                                  context,
-                                                  scanId: item['scanId']?.toString() ?? '',
-                                                  studentId: item['studentId']?.toString() ?? '',
-                                                  studentName: name,
-                                                  studentEmail: email,
-                                                  courseCode: null,
-                                                  flaggedReason: rawReason != null
-                                                      ? formatFlaggedReason(rawReason)
-                                                      : (status == 'FLAGGED' ? 'Flagged for verification' : null),
-                                                  submittedAt: item['submittedAt']?.toString(),
-                                                  layerResults: layers,
-                                                  onReview: (_) => _loadAttendance(),
-                                                );
-                                              },
                                             ),
                                           ),
                                         ],
@@ -1019,24 +1743,32 @@ class _AttendanceRosterModalState extends ConsumerState<_AttendanceRosterModal> 
   Widget _statChip(String label, String value, Color color) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.08),
+          color: color.withValues(alpha: 0.06),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: color.withValues(alpha: 0.25)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.3),
-              offset: const Offset(0, 2),
-              blurRadius: 6,
-            ),
-          ],
+          border: Border.all(color: color.withValues(alpha: 0.22)),
         ),
         child: Column(
           children: [
-            Text(value, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: color)),
+            Text(
+              value,
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 19,
+                color: color,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
             const SizedBox(height: 2),
-            Text(label, style: TextStyle(fontSize: 11, color: color.withValues(alpha: 0.9), fontWeight: FontWeight.w500)),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppTheme.textMuted,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ],
         ),
       ),

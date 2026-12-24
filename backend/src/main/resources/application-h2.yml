@@ -1,0 +1,19 @@
+# Optional offline H2 fallback profile for local dev without PostgreSQL:
+#   ./gradlew bootRun --args='--spring.profiles.active=h2'
+spring:
+  datasource:
+    url: jdbc:h2:file:./data/secureattend;AUTO_SERVER=TRUE;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+
+  flyway:
+    enabled: false
+
+  h2:
+    console:
+      enabled: true

@@ -1,10 +1,13 @@
 package com.secureattend.review
 
 import com.secureattend.common.entity.ReviewDecision
+import com.secureattend.common.entity.Scan
+import com.secureattend.common.entity.ScanLayerResult
 import com.secureattend.common.entity.ScanStatus
 import com.secureattend.common.exception.ForbiddenException
 import com.secureattend.common.exception.ResourceAlreadyExistsException
 import com.secureattend.common.exception.ResourceNotFoundException
+import com.secureattend.common.exception.ValidationException
 import com.secureattend.common.repository.*
 import com.secureattend.scan.LayerResultResponse
 import jakarta.validation.Valid
@@ -43,6 +46,13 @@ data class ReviewDecisionResponse(
     val newStatus: ScanStatus,
     val reviewedBy: UUID,
     val reviewedAt: Instant
+)
+
+data class ManualMarkRequest(
+    @field:NotNull val sessionId: UUID,
+    @field:NotNull val studentId: UUID,
+    @field:NotNull val status: ScanStatus,
+    val notes: String? = null
 )
 
 // ---- Controller ----
@@ -84,8 +94,10 @@ class ReviewController(
             } else {
                 reviewQueueRepository.findPending(pageable)
             }
+        } else if (sessionId != null) {
+            reviewQueueRepository.findPendingForFacultyAndSession(requesterId, sessionId, pageable)
         } else {
-            reviewQueueRepository.findPendingForFaculty(requesterId, sessionId, pageable)
+            reviewQueueRepository.findPendingForFaculty(requesterId, pageable)
         }
 
         return entries.map { entry ->
@@ -166,6 +178,66 @@ class ReviewController(
             newStatus = newStatus,
             reviewedBy = facultyId,
             reviewedAt = entry.reviewedAt!!
+        )
+    }
+
+    @PostMapping("/manual-mark")
+    fun manualMarkAttendance(@Valid @RequestBody request: ManualMarkRequest): Map<String, Any> {
+        if (request.status == ScanStatus.FLAGGED) {
+            throw ValidationException("status", "Manual mark status must be PRESENT or REJECTED")
+        }
+        val facultyId = currentUserId()
+        val session = sessionRepository.findById(request.sessionId)
+            .orElseThrow { ResourceNotFoundException("Session", request.sessionId.toString()) }
+        val course = courseRepository.findById(session.courseId).orElse(null)
+
+        if (!isCurrentAdmin() && session.facultyId != facultyId && course?.facultyId != facultyId) {
+            throw ForbiddenException("You can only mark attendance for your own sessions or assigned courses")
+        }
+        if (!userRepository.existsById(request.studentId)) {
+            throw ResourceNotFoundException("Student", request.studentId.toString())
+        }
+
+        val existingAccepted = scanRepository.findAcceptedScan(request.sessionId, request.studentId)
+        val scan = if (existingAccepted != null) {
+            existingAccepted.finalStatus = request.status
+            scanRepository.save(existingAccepted)
+        } else {
+            scanRepository.save(
+                Scan(
+                    sessionId = request.sessionId,
+                    studentId = request.studentId,
+                    finalStatus = request.status
+                )
+            )
+        }
+
+        val scanId = scan.id!!
+        scanLayerResultRepository.save(
+            ScanLayerResult(
+                scanId = scanId,
+                layerName = "MANUAL_OVERRIDE",
+                passed = request.status == ScanStatus.PRESENT,
+                detail = request.notes?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: "Manually marked ${request.status.name} by faculty"
+            )
+        )
+
+        reviewQueueRepository.findByScanId(scanId)?.let { entry ->
+            if (entry.reviewDecision == null) {
+                entry.reviewDecision = if (request.status == ScanStatus.PRESENT) ReviewDecision.APPROVED else ReviewDecision.REJECTED
+                entry.reviewedBy = facultyId
+                entry.reviewNotes = request.notes
+                entry.reviewedAt = Instant.now()
+                reviewQueueRepository.save(entry)
+            }
+        }
+
+        return mapOf(
+            "scanId" to scanId,
+            "sessionId" to request.sessionId,
+            "studentId" to request.studentId,
+            "finalStatus" to scan.finalStatus.name
         )
     }
 }

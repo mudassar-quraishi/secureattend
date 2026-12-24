@@ -14,6 +14,7 @@ import '../../../core/api/api_client.dart';
 import '../../../core/services/device_fingerprint_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/erp_shell.dart';
 import '../../auth/providers/auth_provider.dart';
 import 'web_interop/web_interop.dart' as web_interop;
 
@@ -43,6 +44,9 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   bool _enrollmentChecked = false;
   bool _faceEnrolled = false;
   bool _deviceRegistered = false;
+  String _selectedNav = 'dashboard';
+  Map<String, dynamic>? _dashboard;
+  bool _loadingDashboard = true;
 
   // Collected signals
   String? _qrToken;
@@ -68,6 +72,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   void initState() {
     super.initState();
     _checkEnrollment();
+    _loadDashboard();
     _startLocationStream();
   }
 
@@ -150,99 +155,451 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     }
   }
 
+  Future<void> _loadDashboard() async {
+    setState(() => _loadingDashboard = true);
+    try {
+      final data = await ref.read(apiClientProvider).getStudentDashboard();
+      if (mounted) {
+        setState(() {
+          _dashboard = data;
+          _loadingDashboard = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingDashboard = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authStateProvider);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Attendance'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.history_rounded),
-            onPressed: () => _showAttendanceHistoryModal(context),
-            tooltip: 'My Attendance',
-          ),
-          IconButton(
-            icon: const Icon(Icons.person_outline),
-            onPressed: () => context.go('/student/enrollment'),
-            tooltip: 'Enrollment',
-          ),
-          IconButton(
-            icon: const Icon(Icons.logout),
+    if (_phase != _ScanPhase.idle) {
+      return Scaffold(
+        backgroundColor: AppTheme.canvasWhite,
+        appBar: AppBar(
+          backgroundColor: AppTheme.kietNavy,
+          foregroundColor: Colors.white,
+          title: const Text('Attendance Check-In', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700)),
+          leading: IconButton(
+            icon: const Icon(Icons.close, color: Colors.white),
+            tooltip: 'Cancel Check-In',
             onPressed: () {
-              ref.read(authStateProvider.notifier).logout();
-              context.go('/login');
+              _releaseScannerController();
+              setState(() => _phase = _ScanPhase.idle);
             },
           ),
-        ],
+        ),
+        body: Padding(
+          padding: const EdgeInsets.all(20),
+          child: _buildPhaseContent(),
+        ),
+      );
+    }
+
+    final activeSessions = (_dashboard?['activeSessions'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+    final liveUnmarked = activeSessions.where((s) => s['alreadyMarked'] != true).length;
+
+    final navItems = [
+      ErpNavItem(
+        id: 'dashboard',
+        label: 'Academic Dashboard',
+        icon: Icons.dashboard_outlined,
+        badge: liveUnmarked > 0 ? '$liveUnmarked Live' : null,
+        badgeColor: AppTheme.kietOrange,
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          children: [
-            // Welcome card
-            Container(
-              decoration: AppTheme.glassDecoration(
-                radius: 16,
-                backgroundColor: Colors.white,
-                borderColor: AppTheme.borderSilver,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Row(
+      const ErpNavItem(
+        id: 'scan',
+        label: 'Mark Attendance',
+        icon: Icons.qr_code_scanner_rounded,
+      ),
+      const ErpNavItem(
+        id: 'setup',
+        label: 'Biometric & Device ID',
+        icon: Icons.verified_user_outlined,
+      ),
+    ];
+
+    final currentMeta = navItems.firstWhere((n) => n.id == _selectedNav, orElse: () => navItems.first);
+
+    return ErpShell(
+      portalTitle: 'Student Portal',
+      breadcrumb: 'KIET SecureAttend Student / ${currentMeta.label}',
+      pageTitle: currentMeta.label,
+      navItems: navItems,
+      selectedNavId: _selectedNav,
+      onNavSelected: (id) {
+        if (id == 'setup') {
+          context.go('/student/enrollment');
+        } else {
+          setState(() => _selectedNav = id);
+        }
+      },
+      headerActions: [
+        ElevatedButton.icon(
+          onPressed: _startScanFlow,
+          style: ElevatedButton.styleFrom(backgroundColor: AppTheme.kietOrange),
+          icon: const Icon(Icons.qr_code_scanner, size: 16),
+          label: const Text('Scan QR'),
+        ),
+        const SizedBox(width: 6),
+        IconButton(
+          onPressed: () => _showAttendanceHistoryModal(context),
+          icon: const Icon(Icons.history_rounded, color: AppTheme.kietNavy),
+          tooltip: 'Attendance History',
+        ),
+        IconButton(
+          onPressed: () {
+            _checkEnrollment();
+            _loadDashboard();
+          },
+          icon: const Icon(Icons.refresh_rounded, color: AppTheme.kietNavy),
+          tooltip: 'Refresh',
+        ),
+      ],
+      child: _selectedNav == 'scan' ? Padding(padding: const EdgeInsets.all(24), child: _buildIdleView()) : _buildStudentDashboardView(authState),
+    );
+  }
+
+  Widget _buildStudentDashboardView(AuthState authState) {
+    final needsEnrollment = _enrollmentChecked && (!_faceEnrolled || !_deviceRegistered);
+    final overallPct = (_dashboard?['overallPercentage'] as num?)?.toDouble() ?? 100.0;
+    final totalAttended = (_dashboard?['totalAttended'] as num?)?.toInt() ?? 0;
+    final totalSessions = (_dashboard?['totalSessions'] as num?)?.toInt() ?? 0;
+    final courses = (_dashboard?['courses'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+    final activeSessions = (_dashboard?['activeSessions'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+    final standingSafe = overallPct >= 75.0 || totalSessions == 0;
+
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        if (needsEnrollment)
+          Container(
+            margin: const EdgeInsets.only(bottom: 18),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppTheme.kietOrangeSoft,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppTheme.kietOrange.withValues(alpha: 0.35)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: AppTheme.kietOrange.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.warning_amber_rounded, color: AppTheme.kietOrange),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    'Onboarding required: ${[if (!_faceEnrolled) 'Face not enrolled', if (!_deviceRegistered) 'Device not bound'].join(' • ')}',
+                    style: const TextStyle(color: AppTheme.textObsidian, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                ElevatedButton(
+                  onPressed: () => context.go('/student/enrollment'),
+                  style: ElevatedButton.styleFrom(backgroundColor: AppTheme.kietOrange),
+                  child: const Text('Complete Setup'),
+                ),
+              ],
+            ),
+          ),
+
+        // Modern KIET Student Attendance Hero Card
+        Container(
+          margin: const EdgeInsets.only(bottom: 20),
+          padding: const EdgeInsets.all(22),
+          decoration: AppTheme.flameGlowDecoration(radius: 18),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [AppTheme.primaryColor, AppTheme.primaryDark],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        borderRadius: BorderRadius.circular(12),
-                        boxShadow: [
-                          BoxShadow(
-                            color: AppTheme.primaryColor.withValues(alpha: 0.3),
-                            blurRadius: 10,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: const Icon(Icons.school, color: Colors.white),
+                    ErpStatusPill(
+                      text: totalSessions == 0
+                          ? 'NO LECTURES YET'
+                          : standingSafe
+                              ? 'ABOVE 75% TARGET'
+                              : 'BELOW 75% THRESHOLD',
+                      color: standingSafe ? AppTheme.successColor : AppTheme.kietOrange,
                     ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Welcome, ${authState.fullName ?? 'Student'}',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                              color: AppTheme.textObsidian,
-                            ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Welcome, ${authState.fullName ?? 'Student'}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.4,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      totalSessions == 0
+                          ? '${courses.length} enrolled courses • Ready for live attendance scans'
+                          : '$totalAttended attended out of $totalSessions held sessions across ${courses.length} subjects',
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.75), fontSize: 13),
+                    ),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
+                        ElevatedButton.icon(
+                          onPressed: _startScanFlow,
+                          style: ElevatedButton.styleFrom(backgroundColor: AppTheme.kietOrange),
+                          icon: const Icon(Icons.qr_code_scanner_rounded, size: 17),
+                          label: const Text('Scan Lecture QR'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => _showAttendanceHistoryModal(context),
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: Colors.white.withValues(alpha: 0.1),
+                            foregroundColor: Colors.white,
+                            side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            authState.email ?? '',
-                            style: const TextStyle(color: AppTheme.textMuted, fontSize: 13),
-                          ),
-                        ],
+                          icon: const Icon(Icons.history_rounded, size: 16, color: Colors.white),
+                          label: const Text('Scan History'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 20),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      '${overallPct.toStringAsFixed(1)}%',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 30,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -1,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'OVERALL',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.7),
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1,
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
-            const SizedBox(height: 24),
-
-            // Phase content
-            Expanded(child: _buildPhaseContent()),
-          ],
+            ],
+          ),
         ),
-      ),
+
+        // Live lecture banners
+        ...activeSessions.map((live) {
+          final marked = live['alreadyMarked'] == true;
+          return Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.all(18),
+            decoration: AppTheme.glassDecoration(
+              radius: 16,
+              borderColor: marked ? AppTheme.successColor.withValues(alpha: 0.5) : AppTheme.kietOrange.withValues(alpha: 0.6),
+              glow: !marked,
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ErpStatusPill(
+                        text: marked ? 'ATTENDANCE RECORDED' : 'LECTURE LIVE NOW',
+                        color: marked ? AppTheme.successColor : AppTheme.kietOrange,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '${live['courseCode']} — ${live['courseName']}',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
+                      ),
+                      Text(
+                        'Instructor: ${live['facultyName'] ?? 'Faculty'}',
+                        style: const TextStyle(color: AppTheme.textMuted, fontSize: 12.5),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!marked)
+                  ElevatedButton.icon(
+                    onPressed: _startScanFlow,
+                    style: ElevatedButton.styleFrom(backgroundColor: AppTheme.kietOrange),
+                    icon: const Icon(Icons.qr_code_scanner, size: 16),
+                    label: const Text('Mark Now'),
+                  ),
+              ],
+            ),
+          );
+        }),
+
+        // KPI Row
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final cols = constraints.maxWidth >= 780 ? 3 : 1;
+            const gap = 14.0;
+            final w = (constraints.maxWidth - (cols - 1) * gap) / cols;
+            return Wrap(
+              spacing: gap,
+              runSpacing: gap,
+              children: [
+                SizedBox(
+                  width: w,
+                  child: ErpKpiCard(
+                    label: 'Enrolled Courses',
+                    value: '${courses.length}',
+                    tag: 'ACTIVE',
+                    helper: '$totalAttended / $totalSessions sessions attended',
+                    icon: Icons.menu_book_rounded,
+                    accentColor: AppTheme.kietNavy,
+                  ),
+                ),
+                SizedBox(
+                  width: w,
+                  child: ErpKpiCard(
+                    label: 'Face Biometrics',
+                    value: _faceEnrolled ? 'Verified' : 'Pending',
+                    tag: _faceEnrolled ? 'READY' : 'SETUP',
+                    helper: _faceEnrolled ? 'ArcFace profile enrolled' : 'Tap to enroll face',
+                    icon: Icons.face_retouching_natural,
+                    accentColor: _faceEnrolled ? AppTheme.successColor : AppTheme.kietOrange,
+                    onTap: () => context.go('/student/enrollment'),
+                  ),
+                ),
+                SizedBox(
+                  width: w,
+                  child: ErpKpiCard(
+                    label: 'Device Binding',
+                    value: _deviceRegistered ? 'Bound' : 'Unbound',
+                    tag: _deviceRegistered ? 'SECURE' : 'SETUP',
+                    helper: authState.branch != null ? 'Branch: ${authState.branch}' : 'Hardware lock status',
+                    icon: Icons.phonelink_lock_outlined,
+                    accentColor: _deviceRegistered ? AppTheme.kietNavy : AppTheme.kietOrange,
+                    onTap: () => context.go('/student/enrollment'),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 20),
+
+        // Subject-wise attendance container
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: AppTheme.glassDecoration(radius: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Enrolled Subjects', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+                        Text('Subject-wise attendance tracking against 75% requirement', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
+                      ],
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => _showAttendanceHistoryModal(context),
+                    icon: const Icon(Icons.history_rounded, size: 16),
+                    label: const Text('Scan Audit Log'),
+                  ),
+                ],
+              ),
+              const Divider(height: 20),
+              if (_loadingDashboard)
+                const Padding(padding: EdgeInsets.all(28), child: Center(child: CircularProgressIndicator()))
+              else if (courses.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('You are not enrolled in any active courses yet.', style: TextStyle(color: AppTheme.textMuted)),
+                )
+              else
+                ...courses.map((c) {
+                  final pct = (c['attendancePercentage'] as num?)?.toDouble() ?? 100.0;
+                  final attended = (c['attendedSessions'] as num?)?.toInt() ?? 0;
+                  final total = (c['totalSessions'] as num?)?.toInt() ?? 0;
+                  final safe = pct >= 75.0 || total == 0;
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surfaceFrosted,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.borderSilver),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                              decoration: BoxDecoration(
+                                color: AppTheme.kietNavySoft,
+                                borderRadius: BorderRadius.circular(7),
+                              ),
+                              child: Text(
+                                '${c['courseCode'] ?? ''}',
+                                style: const TextStyle(color: AppTheme.kietNavy, fontWeight: FontWeight.w800, fontSize: 11.5),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                '${c['courseName'] ?? ''}',
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                              ),
+                            ),
+                            ErpStatusPill(
+                              text: total == 0 ? 'No lectures yet' : '$attended/$total (${pct.toStringAsFixed(1)}%)',
+                              color: safe ? AppTheme.successColor : AppTheme.errorColor,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text('Instructor: ${c['facultyName'] ?? 'Unassigned'}', style: const TextStyle(fontSize: 12, color: AppTheme.textMuted)),
+                        const SizedBox(height: 10),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: LinearProgressIndicator(
+                            value: (pct / 100.0).clamp(0.0, 1.0),
+                            minHeight: 8,
+                            backgroundColor: AppTheme.borderSilver,
+                            color: safe ? AppTheme.kietNavy : AppTheme.errorColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -1457,26 +1814,19 @@ class _StudentAttendanceHistoryModalState
               Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children:
-                        ['ALL', 'PRESENT', 'FLAGGED', 'REJECTED'].map((f) {
-                      final isSelected = _filter == f;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text(f,
-                              style: TextStyle(
-                                  fontSize: 11,
-                                  color: isSelected ? Colors.white : null)),
-                          selected: isSelected,
-                          selectedColor: AppTheme.primaryColor,
-                          onSelected: (_) => setState(() => _filter = f),
-                        ),
-                      );
-                    }).toList(),
-                  ),
+                child: ErpSegmentedFilter<String>(
+                  value: _filter,
+                  options: [
+                    ErpToolbarOption(
+                        value: 'ALL', label: 'All (${_history.length})'),
+                    ErpToolbarOption(
+                        value: 'PRESENT', label: 'Present ($presentCount)'),
+                    ErpToolbarOption(
+                        value: 'FLAGGED', label: 'Flagged ($flaggedCount)'),
+                    ErpToolbarOption(
+                        value: 'REJECTED', label: 'Rejected ($rejectedCount)'),
+                  ],
+                  onChanged: (v) => setState(() => _filter = v),
                 ),
               ),
 

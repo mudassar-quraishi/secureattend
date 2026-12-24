@@ -59,6 +59,7 @@ class SecurityConfig(
                     .requestMatchers(HttpMethod.PATCH, "/api/sessions/*/close").hasAnyRole("FACULTY", "ADMIN")
                     .requestMatchers("/api/sessions/**").hasAnyRole("FACULTY", "ADMIN")
                     .requestMatchers("/api/review/**").hasAnyRole("FACULTY", "ADMIN")
+                    .requestMatchers("/api/faculty/**").hasAnyRole("FACULTY", "ADMIN")
                     // Course list readable by Faculty/Admin, rest of Admin strictly ADMIN
                     .requestMatchers(HttpMethod.GET, "/api/admin/courses", "/api/admin/courses/**").hasAnyRole("FACULTY", "ADMIN")
                     .requestMatchers("/api/admin/**").hasRole("ADMIN")

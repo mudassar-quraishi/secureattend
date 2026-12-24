@@ -10,7 +10,9 @@ class AuthState {
   final String? fullName;
   final String? role;
   final String? branch;
+  final int? profilePhotoVersion;
   final bool isLoading;
+  final bool isInitialized;
   final String? error;
 
   const AuthState({
@@ -20,7 +22,9 @@ class AuthState {
     this.fullName,
     this.role,
     this.branch,
+    this.profilePhotoVersion,
     this.isLoading = false,
+    this.isInitialized = false,
     this.error,
   });
 
@@ -31,7 +35,10 @@ class AuthState {
     String? fullName,
     String? role,
     String? branch,
+    int? profilePhotoVersion,
+    bool clearProfilePhoto = false,
     bool? isLoading,
+    bool? isInitialized,
     String? error,
   }) {
     return AuthState(
@@ -41,10 +48,20 @@ class AuthState {
       fullName: fullName ?? this.fullName,
       role: role ?? this.role,
       branch: branch ?? this.branch,
+      profilePhotoVersion:
+          clearProfilePhoto ? null : (profilePhotoVersion ?? this.profilePhotoVersion),
       isLoading: isLoading ?? this.isLoading,
+      isInitialized: isInitialized ?? this.isInitialized,
       error: error,
     );
   }
+}
+
+int? _parsePhotoVer(dynamic raw) {
+  if (raw == null) return null;
+  if (raw is int) return raw;
+  if (raw is num) return raw.toInt();
+  return int.tryParse(raw.toString());
 }
 
 class AuthNotifier extends StateNotifier<AuthState> {
@@ -56,44 +73,64 @@ class AuthNotifier extends StateNotifier<AuthState> {
   }
 
   Future<void> _checkLoginStatus() async {
-    final token = await _storage.read(key: 'access_token');
-    final role = await _storage.read(key: 'user_role');
-    final userId = await _storage.read(key: 'user_id');
-    final email = await _storage.read(key: 'user_email');
-    final fullName = await _storage.read(key: 'user_name');
-    final branch = await _storage.read(key: 'user_branch');
+    try {
+      final token = await _storage.read(key: 'access_token');
+      final role = await _storage.read(key: 'user_role');
+      final userId = await _storage.read(key: 'user_id');
+      final email = await _storage.read(key: 'user_email');
+      final fullName = await _storage.read(key: 'user_name');
+      final branch = await _storage.read(key: 'user_branch');
+      final photoVerStr = await _storage.read(key: 'user_photo_version');
+      final photoVersion = _parsePhotoVer(photoVerStr);
 
-    if (token != null && role != null) {
-      state = state.copyWith(
-        isLoggedIn: true,
-        userId: userId,
-        email: email,
-        fullName: fullName,
-        role: role,
-        branch: branch,
-      );
-
-      // Refresh profile in background
-      try {
-        final me = await _apiClient.getMe();
-        final currentBranch = me['branch'] as String?;
-        final currentRole = me['role'] as String?;
-        if (currentBranch != null) {
-          await _storage.write(key: 'user_branch', value: currentBranch);
-        }
-        if (currentRole != null && currentRole != role) {
-          await _storage.write(key: 'user_role', value: currentRole);
-        }
+      if (token != null && role != null) {
         state = state.copyWith(
-          fullName: me['fullName'] as String?,
-          role: currentRole ?? me['role'] as String?,
-          branch: currentBranch,
+          isLoggedIn: true,
+          isInitialized: true,
+          userId: userId,
+          email: email,
+          fullName: fullName,
+          role: role,
+          branch: branch,
+          profilePhotoVersion: photoVersion,
         );
-      } on DioException catch (e) {
-        if (e.response?.statusCode == 401 || e.response?.statusCode == 403) {
-          await logout();
-        }
-      } catch (_) {}
+
+        // Refresh profile in background
+        try {
+          final me = await _apiClient.getMe();
+          final currentBranch = me['branch'] as String?;
+          final currentRole = me['role'] as String?;
+          final currentPhotoVer = _parsePhotoVer(me['profilePhotoVersion']);
+          if (currentBranch != null) {
+            await _storage.write(key: 'user_branch', value: currentBranch);
+          }
+          if (currentRole != null && currentRole != role) {
+            await _storage.write(key: 'user_role', value: currentRole);
+          }
+          if (currentPhotoVer != null) {
+            await _storage.write(key: 'user_photo_version', value: '$currentPhotoVer');
+          } else {
+            await _storage.delete(key: 'user_photo_version');
+          }
+          state = state.copyWith(
+            fullName: me['fullName'] as String?,
+            role: currentRole ?? me['role'] as String?,
+            branch: currentBranch,
+            profilePhotoVersion: currentPhotoVer,
+            clearProfilePhoto: currentPhotoVer == null,
+          );
+        } on DioException catch (e) {
+          if (e.response?.statusCode == 401 || e.response?.statusCode == 403) {
+            await logout();
+          }
+        } catch (_) {}
+      }
+    } catch (_) {
+      // Ignore storage plugin failures in non-browser unit tests.
+    } finally {
+      if (!state.isInitialized) {
+        state = state.copyWith(isInitialized: true);
+      }
     }
   }
 
@@ -110,6 +147,12 @@ class AuthNotifier extends StateNotifier<AuthState> {
       if (user['branch'] != null) {
         await _storage.write(key: 'user_branch', value: user['branch']);
       }
+      final loginPhotoVer = _parsePhotoVer(user['profilePhotoVersion']);
+      if (loginPhotoVer != null) {
+        await _storage.write(key: 'user_photo_version', value: '$loginPhotoVer');
+      } else {
+        await _storage.delete(key: 'user_photo_version');
+      }
 
       state = state.copyWith(
         isLoggedIn: true,
@@ -118,6 +161,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
         fullName: user['fullName'],
         role: user['role'],
         branch: user['branch'],
+        profilePhotoVersion: loginPhotoVer,
+        clearProfilePhoto: loginPhotoVer == null,
         isLoading: false,
       );
       return true;
@@ -182,10 +227,41 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  Future<void> applyUserProfile(Map<String, dynamic> user) async {
+    final nextName = user['fullName'] as String?;
+    final nextRole = user['role'] as String?;
+    final nextBranch = user['branch'] as String?;
+    final hasPhotoField = user.containsKey('profilePhotoVersion');
+    final nextPhotoVer = _parsePhotoVer(user['profilePhotoVersion']);
+    if (nextName != null) {
+      await _storage.write(key: 'user_name', value: nextName);
+    }
+    if (nextRole != null) {
+      await _storage.write(key: 'user_role', value: nextRole);
+    }
+    if (nextBranch != null) {
+      await _storage.write(key: 'user_branch', value: nextBranch);
+    }
+    if (hasPhotoField) {
+      if (nextPhotoVer != null) {
+        await _storage.write(key: 'user_photo_version', value: '$nextPhotoVer');
+      } else {
+        await _storage.delete(key: 'user_photo_version');
+      }
+    }
+    state = state.copyWith(
+      fullName: nextName ?? state.fullName,
+      role: nextRole ?? state.role,
+      branch: nextBranch ?? state.branch,
+      profilePhotoVersion: hasPhotoField ? nextPhotoVer : state.profilePhotoVersion,
+      clearProfilePhoto: hasPhotoField && nextPhotoVer == null,
+    );
+  }
+
   Future<void> logout() async {
+    state = const AuthState(isInitialized: true);
     await _apiClient.logout();
     await _storage.deleteAll();
-    state = const AuthState();
   }
 }
 

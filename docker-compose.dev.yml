@@ -1,0 +1,24 @@
+# Local development PostgreSQL 16 database (matches production PostgreSQL + Flyway schema).
+# Uses host port 5433 by default so it does not collide with any system PostgreSQL on 5432.
+# Start: docker compose -f docker-compose.dev.yml up -d --wait
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: secureattend-postgres-dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-secureattend}
+      POSTGRES_USER: ${DB_USERNAME:-secureattend}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-secureattend_dev}
+    ports:
+      - "127.0.0.1:${POSTGRES_DEV_PORT:-5433}:5432"
+    volumes:
+      - pgdata_dev:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-secureattend} -d ${POSTGRES_DB:-secureattend}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata_dev:

@@ -48,6 +48,9 @@ dependencies {
     // WebClient for calling ML service
     implementation("org.springframework.boot:spring-boot-starter-webflux")
 
+    // Excel (.xlsx) import/export for Student & Faculty onboarding and attendance registers
+    implementation("org.apache.poi:poi-ooxml:5.3.0")
+
     // Test
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.security:spring-security-test")

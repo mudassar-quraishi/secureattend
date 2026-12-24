@@ -14,6 +14,7 @@
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
+  <link rel="icon" type="image/svg+xml" href="favicon.svg"/>
   <link rel="icon" type="image/png" href="favicon.png"/>
 
   <title>SecureAttend</title>
@@ -211,6 +212,34 @@
     })();
   </script>
 
-  <script src="flutter_bootstrap.js" async></script>
+  <script>
+    // Normalize legacy hash URLs (#/login -> /login), unregister any legacy service worker,
+    // and clear caches BEFORE loading Flutter.
+    (async function () {
+      try {
+        if (window.location.hash && window.location.hash.indexOf('#/') === 0) {
+          var cleanTarget = window.location.hash.slice(1) || '/';
+          window.history.replaceState(null, '', cleanTarget);
+        }
+        var hadController = Boolean(navigator.serviceWorker && navigator.serviceWorker.controller);
+        if ('serviceWorker' in navigator) {
+          var regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map(function (r) { return r.unregister(); }));
+        }
+        if (window.caches && caches.keys) {
+          var keys = await caches.keys();
+          await Promise.all(keys.map(function (k) { return caches.delete(k); }));
+        }
+        if (hadController && !sessionStorage.getItem('_sa_sw_cleared')) {
+          sessionStorage.setItem('_sa_sw_cleared', '1');
+          window.location.reload();
+          return;
+        }
+      } catch (_) {}
+      var bootstrapScript = document.createElement('script');
+      bootstrapScript.src = 'flutter_bootstrap.js?v=' + Date.now();
+      document.body.appendChild(bootstrapScript);
+    })();
+  </script>
 </body>
 </html>
