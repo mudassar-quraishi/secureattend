@@ -777,7 +777,6 @@ void main() {
       tester.view.resetDevicePixelRatio();
     });
 
-    var fetchedCount = 0;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -814,14 +813,14 @@ void main() {
                 'radiusMeters': 50,
               },
             },
-            onFetchLocation: () => fetchedCount++,
           ),
         ),
       ),
     );
     await tester.pump();
 
-    expect(find.text('Fetch Current Location'), findsOneWidget);
+    expect(find.text('Fetch Current Location'), findsNothing);
+    expect(find.text('AUTO • 5s'), findsOneWidget);
     expect(find.text('28.752000'), findsOneWidget);
     expect(find.text('77.498700'), findsOneWidget);
     expect(find.text('WITHIN GEOFENCE'), findsOneWidget);
@@ -830,9 +829,6 @@ void main() {
     expect(find.textContaining('Outside classroom area'), findsOneWidget);
     expect(find.textContaining('m away'), findsNothing);
     expect(find.textContaining('limit:'), findsNothing);
-
-    await tester.tap(find.text('Fetch Current Location'));
-    expect(fetchedCount, equals(1));
   });
 
   testWidgets('EditSessionSettingsDialog pre-populates fields and validates bounds',
@@ -1013,7 +1009,6 @@ void main() {
                     geofenceChecks: const {
                       'sess-1': {'withinGeofence': true, 'distanceMeters': 15.2, 'radiusMeters': 100},
                     },
-                    onFetchLocation: () {},
                   ),
                 ),
               ),

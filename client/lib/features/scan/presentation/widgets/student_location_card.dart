@@ -3,8 +3,8 @@ import 'package:intl/intl.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/erp_shell.dart';
 
-/// Displays the student's current GPS coordinates along with a Fetch Current Location
-/// button and server-validated geofence status for each active enrolled lecture.
+/// Displays the student's automatically polled GPS coordinates (every 5s)
+/// and server-validated geofence status for each active enrolled lecture.
 class StudentLocationCard extends StatelessWidget {
   final double? latitude;
   final double? longitude;
@@ -14,7 +14,6 @@ class StudentLocationCard extends StatelessWidget {
   final String? errorMessage;
   final List<Map<String, dynamic>> activeSessions;
   final Map<String, Map<String, dynamic>> geofenceChecks;
-  final VoidCallback onFetchLocation;
 
   const StudentLocationCard({
     super.key,
@@ -26,7 +25,6 @@ class StudentLocationCard extends StatelessWidget {
     required this.errorMessage,
     required this.activeSessions,
     required this.geofenceChecks,
-    required this.onFetchLocation,
   });
 
   @override
@@ -79,9 +77,7 @@ class StudentLocationCard extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          compact
-                              ? 'Verify you are inside the classroom radius'
-                              : 'Fetch GPS coordinates to verify you are inside the classroom radius',
+                          'Auto-updates every 5s to verify you are inside the classroom area',
                           style: TextStyle(
                             fontSize: compact ? 11.5 : 12,
                             color: AppTheme.textMuted,
@@ -92,28 +88,62 @@ class StudentLocationCard extends StatelessWidget {
                   ),
                 ],
               ),
-              ElevatedButton.icon(
-                onPressed: isFetching ? null : onFetchLocation,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.kietNavy,
-                  foregroundColor: Colors.white,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: compact ? 13 : 16,
-                    vertical: compact ? 10 : 11,
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: (isFetching && !hasCoords
+                          ? AppTheme.kietNavy
+                          : errorMessage != null
+                              ? AppTheme.errorColor
+                              : AppTheme.successColor)
+                      .withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: (isFetching && !hasCoords
+                            ? AppTheme.kietNavy
+                            : errorMessage != null
+                                ? AppTheme.errorColor
+                                : AppTheme.successColor)
+                        .withValues(alpha: 0.3),
                   ),
                 ),
-                icon: isFetching
-                    ? const SizedBox(
-                        width: 15,
-                        height: 15,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isFetching && !hasCoords)
+                      const SizedBox(
+                        width: 11,
+                        height: 11,
                         child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
+                          strokeWidth: 1.8,
+                          color: AppTheme.kietNavy,
                         ),
                       )
-                    : const Icon(Icons.gps_fixed_rounded, size: 17),
-                label: Text(
-                  isFetching ? 'Fetching...' : 'Fetch Current Location',
+                    else
+                      Icon(
+                        errorMessage != null
+                            ? Icons.location_off_rounded
+                            : Icons.gps_fixed_rounded,
+                        size: 13,
+                        color: errorMessage != null
+                            ? AppTheme.errorColor
+                            : AppTheme.successColor,
+                      ),
+                    const SizedBox(width: 5),
+                    Text(
+                      isFetching && !hasCoords ? 'LOCATING…' : 'AUTO • 5s',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                        color: isFetching && !hasCoords
+                            ? AppTheme.kietNavy
+                            : errorMessage != null
+                                ? AppTheme.errorColor
+                                : AppTheme.successColor,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -171,7 +201,7 @@ class StudentLocationCard extends StatelessWidget {
                   SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'No location fetched yet. Tap "Fetch Current Location" to read your GPS latitude & longitude.',
+                      'Acquiring your GPS location automatically (updates every 5s)...',
                       style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
                     ),
                   ),

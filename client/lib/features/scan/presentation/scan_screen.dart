@@ -51,19 +51,21 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   List<int>? _faceFrameBytes;
   Position? _position;
 
-  // Manually fetched location state & geofence checks
+  // Auto-fetched location state (polled every 5s) & geofence checks
   double? _fetchedLat;
   double? _fetchedLng;
   double? _fetchedAccuracy;
   DateTime? _fetchedAt;
   bool _fetchingLocation = false;
+  bool _permissionRequested = false;
   String? _locationError;
   Map<String, Map<String, dynamic>> _geofenceChecks = {};
 
   // Web-only: live geo cached from watchPosition
   double? _webLat;
   double? _webLng;
-  Timer? _webGeoTimer;
+  double? _webAcc;
+  Timer? _autoGeoTimer;
 
   // Native-only: continuous location stream
   StreamSubscription<Position>? _locationSub;
@@ -86,7 +88,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
   @override
   void dispose() {
     _locationSub?.cancel();
-    _webGeoTimer?.cancel();
+    _autoGeoTimer?.cancel();
     _disposeScannerController();
     if (kIsWeb) {
       try { web_interop.geoStopStream(); } catch (_) {}
@@ -117,36 +119,37 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
 
   void _startLocationStream() {
     if (kIsWeb) {
-      // Start browser watchPosition immediately for fresh geo on web
       try { web_interop.geoStartStream(); } catch (_) {}
-      // Poll the cached JS value every 2 seconds into our Flutter state
-      _webGeoTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-        try {
-          final raw = web_interop.geoGetLatest();
-          final map = jsonDecode(raw) as Map<String, dynamic>;
-          if (map['error'] == null) {
-            _webLat = (map['lat'] as num).toDouble();
-            _webLng = (map['lng'] as num).toDouble();
-          }
-        } catch (_) {}
-      });
     } else {
-      // On native, stream high-accuracy GPS every 2 seconds
       Geolocator.checkPermission().then((perm) async {
-        if (perm == LocationPermission.denied) {
+        if (perm == LocationPermission.denied && !_permissionRequested) {
+          _permissionRequested = true;
           perm = await Geolocator.requestPermission();
         }
-        if (perm == LocationPermission.deniedForever) return;
+        if (perm == LocationPermission.denied ||
+            perm == LocationPermission.deniedForever ||
+            !mounted) {
+          return;
+        }
         _locationSub = Geolocator.getPositionStream(
           locationSettings: const LocationSettings(
             accuracy: LocationAccuracy.high,
             distanceFilter: 0,
           ),
         ).listen((pos) {
+          if (!mounted) return;
           _position = pos;
-        });
-      });
+        }, onError: (_) {});
+      }).catchError((_) {});
     }
+
+    // Fetch immediately on load, then automatically every 5 seconds
+    _fetchCurrentLocationAutomatically();
+    _autoGeoTimer?.cancel();
+    _autoGeoTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => _fetchCurrentLocationAutomatically(),
+    );
   }
 
   Future<void> _checkEnrollment() async {
@@ -180,11 +183,9 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     }
   }
 
-  Future<void> _fetchCurrentLocationForDashboard() async {
-    setState(() {
-      _fetchingLocation = true;
-      _locationError = null;
-    });
+  Future<void> _fetchCurrentLocationAutomatically() async {
+    if (_fetchingLocation || !mounted) return;
+    setState(() => _fetchingLocation = true);
 
     try {
       double? lat;
@@ -192,59 +193,84 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
       double? acc;
       Position? pos;
 
-      try {
-        if (!kIsWeb) {
-          final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-          if (!serviceEnabled) {
-            throw Exception('Location services are disabled. Please enable GPS.');
+      if (kIsWeb) {
+        try { web_interop.geoStartStream(); } catch (_) {}
+        String? lastErr;
+        try {
+          final raw = web_interop.geoGetLatest();
+          final map = jsonDecode(raw) as Map<String, dynamic>;
+          if (map['error'] == null && map['lat'] != null && map['lng'] != null) {
+            lat = (map['lat'] as num).toDouble();
+            lng = (map['lng'] as num).toDouble();
+            acc = (map['acc'] as num?)?.toDouble();
+          } else {
+            lastErr = map['error']?.toString();
+          }
+        } catch (_) {}
+
+        if (lat == null || lng == null) {
+          try {
+            var permission = await Geolocator.checkPermission();
+            if (permission == LocationPermission.denied && !_permissionRequested) {
+              _permissionRequested = true;
+              permission = await Geolocator.requestPermission();
+            }
+            if (permission == LocationPermission.denied) {
+              throw Exception('Location permission denied. Allow GPS access in your browser settings.');
+            }
+            if (permission == LocationPermission.deniedForever) {
+              throw Exception('Location permission permanently denied. Enable it in browser settings.');
+            }
+            pos = await Geolocator.getCurrentPosition(
+              locationSettings: const LocationSettings(
+                accuracy: LocationAccuracy.high,
+                timeLimit: Duration(seconds: 4),
+              ),
+            );
+            lat = pos.latitude;
+            lng = pos.longitude;
+            acc = pos.accuracy;
+          } catch (err) {
+            if (_fetchedLat == null && lastErr != null && lastErr != 'No fix yet') {
+              throw Exception('Could not fetch GPS location: $lastErr');
+            }
+            if (_fetchedLat == null) rethrow;
+            return;
           }
         }
+      } else {
+        final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+        if (!serviceEnabled) {
+          throw Exception('Location services are disabled. Please enable GPS.');
+        }
         var permission = await Geolocator.checkPermission();
-        if (permission == LocationPermission.denied) {
+        if (permission == LocationPermission.denied && !_permissionRequested) {
+          _permissionRequested = true;
           permission = await Geolocator.requestPermission();
         }
         if (permission == LocationPermission.denied) {
-          throw Exception('Location permission denied. Allow GPS access and try again.');
+          throw Exception('Location permission denied. Allow GPS access in app settings.');
         }
         if (permission == LocationPermission.deniedForever) {
-          throw Exception('Location permission permanently denied. Enable it in browser/app settings.');
+          throw Exception('Location permission permanently denied. Enable it in app settings.');
         }
 
-        pos = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.high,
-            timeLimit: Duration(seconds: 15),
-          ),
-        );
+        // Reuse a fresh fix from the continuous GPS stream when available
+        final streamPos = _position;
+        if (streamPos != null &&
+            DateTime.now().difference(streamPos.timestamp).inSeconds <= 5) {
+          pos = streamPos;
+        } else {
+          pos = await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.high,
+              timeLimit: Duration(seconds: 4),
+            ),
+          );
+        }
         lat = pos.latitude;
         lng = pos.longitude;
         acc = pos.accuracy;
-      } catch (primaryErr) {
-        if (!kIsWeb) rethrow;
-        // Fallback to web JS geolocation stream if Geolocator plugin threw on web
-        try { web_interop.geoStartStream(); } catch (_) {}
-        String? lastErr;
-        for (int i = 0; i < 16 && lat == null; i++) {
-          await Future.delayed(const Duration(milliseconds: 500));
-          try {
-            final raw = web_interop.geoGetLatest();
-            final map = jsonDecode(raw) as Map<String, dynamic>;
-            if (map['error'] == null) {
-              lat = (map['lat'] as num).toDouble();
-              lng = (map['lng'] as num).toDouble();
-              acc = (map['acc'] as num?)?.toDouble();
-            } else {
-              lastErr = map['error']?.toString();
-            }
-          } catch (_) {}
-        }
-        if (lat == null || lng == null) {
-          throw Exception(
-            lastErr != null && lastErr != 'No fix yet'
-                ? 'Could not fetch GPS location: $lastErr'
-                : primaryErr.toString().replaceFirst('Exception: ', ''),
-          );
-        }
       }
 
       if (!mounted) return;
@@ -267,10 +293,12 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
         _fetchedLng = lng;
         _fetchedAccuracy = acc;
         _fetchedAt = DateTime.now();
+        _locationError = null;
         _position = fetchedPos;
         if (kIsWeb) {
           _webLat = lat;
           _webLng = lng;
+          _webAcc = acc;
         }
       });
 
@@ -617,23 +645,6 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                         label: const Text('Enter QR ID'),
                       ),
                       OutlinedButton.icon(
-                        onPressed: _fetchingLocation ? null : _fetchCurrentLocationForDashboard,
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: Colors.white.withValues(alpha: 0.14),
-                          foregroundColor: Colors.white,
-                          padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 15, vertical: compact ? 10 : 11),
-                          side: BorderSide(color: Colors.white.withValues(alpha: 0.3)),
-                        ),
-                        icon: _fetchingLocation
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                              )
-                            : const Icon(Icons.my_location_rounded, size: 16, color: Colors.white),
-                        label: Text(_fetchingLocation ? 'Locating...' : (compact ? 'Location' : 'Fetch Current Location')),
-                      ),
-                      OutlinedButton.icon(
                         onPressed: () => _showAttendanceHistoryModal(context),
                         style: OutlinedButton.styleFrom(
                           backgroundColor: Colors.white.withValues(alpha: 0.1),
@@ -766,7 +777,6 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
           errorMessage: _locationError,
           activeSessions: activeSessions,
           geofenceChecks: _geofenceChecks,
-          onFetchLocation: _fetchCurrentLocationForDashboard,
         ),
         const SizedBox(height: 18),
 
@@ -1102,7 +1112,6 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                       ?.cast<Map<String, dynamic>>() ??
                   const [],
               geofenceChecks: _geofenceChecks,
-              onFetchLocation: _fetchCurrentLocationForDashboard,
             ),
           ),
 
@@ -1769,37 +1778,65 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     }
   }
 
-  /// Returns the best available location.
-  /// On web: reads the latest position from the JS watchPosition cache.
-  /// On native: reads the latest position from the geolocator stream.
+  /// Returns the auto-fetched location shared across all attendance processes.
   Future<Position> _getCurrentLocation() async {
-    if (kIsWeb) {
-      // First ensure the JS geo stream is running
-      try { web_interop.geoStartStream(); } catch (_) {}
+    if (_fetchedLat != null && _fetchedLng != null) {
+      return _position ??
+          Position(
+            latitude: _fetchedLat!,
+            longitude: _fetchedLng!,
+            timestamp: _fetchedAt ?? DateTime.now(),
+            accuracy: _fetchedAccuracy ?? 20.0,
+            altitude: 0.0,
+            altitudeAccuracy: 0.0,
+            heading: 0.0,
+            headingAccuracy: 0.0,
+            speed: 0.0,
+            speedAccuracy: 0.0,
+          );
+    }
 
-      // Wait up to 10s for a fix if we don't have one yet
+    await _fetchCurrentLocationAutomatically();
+    if (_fetchedLat != null && _fetchedLng != null) {
+      return _position ??
+          Position(
+            latitude: _fetchedLat!,
+            longitude: _fetchedLng!,
+            timestamp: _fetchedAt ?? DateTime.now(),
+            accuracy: _fetchedAccuracy ?? 20.0,
+            altitude: 0.0,
+            altitudeAccuracy: 0.0,
+            heading: 0.0,
+            headingAccuracy: 0.0,
+            speed: 0.0,
+            speedAccuracy: 0.0,
+          );
+    }
+
+    if (kIsWeb) {
+      try { web_interop.geoStartStream(); } catch (_) {}
       for (int i = 0; i < 20 && _webLat == null; i++) {
         await Future.delayed(const Duration(milliseconds: 500));
         try {
           final raw = web_interop.geoGetLatest();
           final map = jsonDecode(raw) as Map<String, dynamic>;
-          if (map['error'] == null) {
+          if (map['error'] == null && map['lat'] != null && map['lng'] != null) {
             _webLat = (map['lat'] as num).toDouble();
             _webLng = (map['lng'] as num).toDouble();
+            _webAcc = (map['acc'] as num?)?.toDouble();
           }
         } catch (_) {}
       }
 
-      if (_webLat == null) {
+      if (_webLat == null || _webLng == null) {
         throw Exception('Could not obtain GPS location. Please allow location access in your browser and try again.');
       }
 
-      // Return a synthetic Position object with the cached web coordinates
       return Position(
         latitude: _webLat!,
         longitude: _webLng!,
         timestamp: DateTime.now(),
-        accuracy: 20.0,
+        accuracy: _webAcc ?? 20.0,
         altitude: 0.0,
         altitudeAccuracy: 0.0,
         heading: 0.0,
@@ -1809,15 +1846,13 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
       );
     }
 
-    // Native path: use the continuously streaming position
     if (_position != null) return _position!;
 
-    // Fallback: one-shot fetch if stream hasn't given us a fix yet
-    bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
       throw Exception('Location services are disabled. Please enable GPS.');
     }
-    LocationPermission permission = await Geolocator.checkPermission();
+    var permission = await Geolocator.checkPermission();
     if (permission == LocationPermission.denied) {
       permission = await Geolocator.requestPermission();
       if (permission == LocationPermission.denied) {
@@ -1837,13 +1872,18 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
 
   Future<void> _submitVerification() async {
     try {
+      final lat = _fetchedLat ?? _position?.latitude;
+      final lng = _fetchedLng ?? _position?.longitude;
+      if (lat == null || lng == null) {
+        throw Exception('GPS location not available yet. Please allow location access and wait a few seconds.');
+      }
       final fingerprint = await DeviceFingerprintService.getFingerprint();
 
       final result = await ref.read(apiClientProvider).verifyScan(
         qrToken: _qrToken!,
         deviceFingerprint: fingerprint,
-        latitude: _position?.latitude ?? 0.0,
-        longitude: _position?.longitude ?? 0.0,
+        latitude: lat,
+        longitude: lng,
         faceFrameBytes: _faceFrameBytes!,
       );
 
