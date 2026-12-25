@@ -101,6 +101,7 @@ interface SessionRepository : JpaRepository<Session, UUID> {
     fun findByStatus(status: SessionStatus): List<Session>
     fun countByStatus(status: SessionStatus): Long
     fun existsByFacultyId(facultyId: UUID): Boolean
+    fun existsByCourseId(courseId: UUID): Boolean
     fun findByCourseIdAndStatus(courseId: UUID, status: SessionStatus): Session?
     fun findByCourseIdOrderByStartedAtAsc(courseId: UUID): List<Session>
     fun findByCourseIdIn(courseIds: Collection<UUID>): List<Session>

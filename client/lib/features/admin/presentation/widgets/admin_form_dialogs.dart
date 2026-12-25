@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/api/api_client.dart';
 import '../../../../core/theme/app_theme.dart';
 
-String _friendlyErrorMessage(Object e) {
+String friendlyAdminErrorMessage(Object e) {
   if (e is DioException) {
     final data = e.response?.data;
     if (data is Map && data['message'] != null && data['message'].toString().trim().isNotEmpty) {
@@ -235,7 +235,7 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
       if (mounted) {
         setState(() {
           _submitting = false;
-          _errorMessage = _friendlyErrorMessage(e);
+          _errorMessage = friendlyAdminErrorMessage(e);
         });
       }
     }
@@ -797,6 +797,7 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
           semester: _selectedSemester,
           section: _selectedSection,
           facultyId: _selectedFacultyId,
+          clearFaculty: _selectedFacultyId == null,
           academicSession: _sessionController.text.trim(),
           courseType: _selectedCourseType,
           credits: int.tryParse(_creditsController.text.trim()),
@@ -831,7 +832,7 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
       if (mounted) {
         setState(() {
           _submitting = false;
-          _errorMessage = _friendlyErrorMessage(e);
+          _errorMessage = friendlyAdminErrorMessage(e);
         });
       }
     }

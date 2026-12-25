@@ -532,7 +532,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-              content: Text('Error: $e'), backgroundColor: AppTheme.errorColor),
+              content: Text(friendlyAdminErrorMessage(e)),
+              backgroundColor: AppTheme.errorColor),
         );
       }
     }
@@ -613,7 +614,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-              content: Text('Error: $e'), backgroundColor: AppTheme.errorColor),
+              content: Text(friendlyAdminErrorMessage(e)),
+              backgroundColor: AppTheme.errorColor),
         );
       }
     }
@@ -667,7 +669,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-              content: Text('Error: $e'), backgroundColor: AppTheme.errorColor),
+              content: Text(friendlyAdminErrorMessage(e)),
+              backgroundColor: AppTheme.errorColor),
         );
       }
     }

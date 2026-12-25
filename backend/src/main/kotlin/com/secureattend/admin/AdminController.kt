@@ -61,6 +61,7 @@ data class CreateCourseRequest(
     val semester: Int? = null,
     val section: String? = null,
     val facultyId: UUID? = null,
+    val clearFaculty: Boolean = false,
     val academicSession: String? = null,
     val courseType: String? = null,
     val credits: Int? = null,
@@ -75,6 +76,7 @@ data class UpdateCourseRequest(
     val semester: Int? = null,
     val section: String? = null,
     val facultyId: UUID? = null,
+    val clearFaculty: Boolean = false,
     val academicSession: String? = null,
     val courseType: String? = null,
     val credits: Int? = null,
@@ -384,13 +386,19 @@ class AdminController(
             }
         }
 
-        if (request.facultyId != null) {
+        if (!request.clearFaculty && request.facultyId != null) {
             val faculty = userRepository.findById(request.facultyId).orElseThrow {
                 ResourceNotFoundException("Faculty", request.facultyId.toString())
             }
             if (faculty.role != UserRole.FACULTY && faculty.role != UserRole.ADMIN) {
                 throw com.secureattend.common.exception.ValidationException("facultyId", "Assigned user must have FACULTY role")
             }
+        }
+
+        val updatedFacultyId = when {
+            request.clearFaculty -> null
+            request.facultyId != null -> request.facultyId
+            else -> course.facultyId
         }
 
         val updated = courseRepository.save(
@@ -405,7 +413,7 @@ class AdminController(
                 } else {
                     course.section
                 },
-                facultyId = if (request.facultyId != null) request.facultyId else course.facultyId,
+                facultyId = updatedFacultyId,
                 academicSession = if (request.academicSession != null) request.academicSession.trim() else course.academicSession,
                 courseType = if (request.courseType != null) request.courseType.trim().uppercase() else course.courseType,
                 credits = request.credits ?: course.credits,
@@ -420,12 +428,32 @@ class AdminController(
 
     @DeleteMapping("/courses/{courseId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
     fun deleteCourse(@PathVariable courseId: UUID) {
         if (!courseRepository.existsById(courseId)) {
             throw ResourceNotFoundException("Course", courseId.toString())
         }
-        courseRepository.deleteById(courseId)
-        log.info("Course deleted: {}", courseId)
+        if (sessionRepository.existsByCourseId(courseId)) {
+            throw com.secureattend.common.exception.ValidationException(
+                "courseId",
+                "Cannot delete course with existing lecture sessions. Deactivate the course instead to preserve attendance history."
+            )
+        }
+        try {
+            courseEnrollmentRepository.findByIdCourseId(courseId).forEach {
+                courseEnrollmentRepository.delete(it)
+            }
+            courseEnrollmentRepository.flush()
+            courseRepository.deleteById(courseId)
+            courseRepository.flush()
+            log.info("Course deleted: {}", courseId)
+        } catch (e: Exception) {
+            log.error("Failed to delete course $courseId", e)
+            throw com.secureattend.common.exception.ValidationException(
+                "courseId",
+                "Cannot delete course due to associated records. Consider deactivating it instead."
+            )
+        }
     }
 
     // ---- Course Enrollment ----

@@ -1857,4 +1857,112 @@ class ProductionReadinessIntegrationTest {
             jsonPath("$[?(@.studentId=='${lateStudent.id}' && @.courseId=='${course.id}')]") { isEmpty() }
         }
     }
+
+    @Test
+    fun `admin can unassign faculty from course and course deletion returns 400 when sessions exist`() {
+        val suffix = UUID.randomUUID().toString().take(6)
+        val admin = userRepository.save(
+            User(
+                email = "adm_crs_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Course Admin",
+                role = UserRole.ADMIN,
+                status = UserStatus.ACTIVE
+            )
+        )
+        val faculty = userRepository.save(
+            User(
+                email = "fac_crs_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Course Faculty",
+                role = UserRole.FACULTY,
+                status = UserStatus.ACTIVE,
+                branch = "CSE"
+            )
+        )
+        val student = userRepository.save(
+            User(
+                email = "stu_crs_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Course Student",
+                role = UserRole.STUDENT,
+                status = UserStatus.ACTIVE,
+                branch = "CSE"
+            )
+        )
+        val deletableCourse = courseRepository.save(
+            Course(
+                code = "CDEL-${suffix.uppercase()}",
+                name = "Course Without Sessions",
+                branch = "CSE",
+                facultyId = faculty.id,
+                createdBy = admin.id!!
+            )
+        )
+        courseEnrollmentRepository.save(
+            CourseEnrollment(id = CourseEnrollmentId(studentId = student.id!!, courseId = deletableCourse.id!!))
+        )
+
+        val protectedCourse = courseRepository.save(
+            Course(
+                code = "CKEEP-${suffix.uppercase()}",
+                name = "Course With Sessions",
+                branch = "CSE",
+                facultyId = faculty.id,
+                createdBy = admin.id!!
+            )
+        )
+        sessionRepository.save(
+            Session(
+                courseId = protectedCourse.id!!,
+                facultyId = faculty.id!!,
+                geofenceLat = 28.7520,
+                geofenceLon = 77.4987,
+                geofenceRadiusMeters = 50,
+                qrRotationSeconds = 10,
+                status = SessionStatus.CLOSED
+            )
+        )
+
+        val adminToken = jwtService.generateAccessToken(admin.id!!, admin.email, admin.role)
+
+        // Omitting facultyId and clearFaculty keeps existing assignment
+        mockMvc.put("/api/admin/courses/${deletableCourse.id}") {
+            header("Authorization", "Bearer $adminToken")
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"name":"Course Without Sessions Updated"}"""
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.facultyId") { value(faculty.id.toString()) }
+        }
+
+        // Passing clearFaculty=true unassigns faculty from course
+        mockMvc.put("/api/admin/courses/${deletableCourse.id}") {
+            header("Authorization", "Bearer $adminToken")
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"clearFaculty":true}"""
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.facultyId") { doesNotExist() }
+            jsonPath("$.facultyName") { doesNotExist() }
+        }
+        assertEquals(null, courseRepository.findById(deletableCourse.id!!).orElseThrow().facultyId)
+
+        // Deleting a course with existing sessions returns 400 (not 500) and keeps the course intact
+        mockMvc.delete("/api/admin/courses/${protectedCourse.id}") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isBadRequest() }
+        }
+        assertTrue(courseRepository.existsById(protectedCourse.id!!))
+
+        // Deleting a course with enrollments but no sessions returns 204 and cleans up enrollments
+        mockMvc.delete("/api/admin/courses/${deletableCourse.id}") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isNoContent() }
+        }
+        assertTrue(courseRepository.findById(deletableCourse.id!!).isEmpty)
+        assertTrue(courseEnrollmentRepository.findByIdCourseId(deletableCourse.id!!).isEmpty())
+    }
 }
