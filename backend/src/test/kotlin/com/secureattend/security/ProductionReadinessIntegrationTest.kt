@@ -2104,4 +2104,54 @@ class ProductionReadinessIntegrationTest {
             header("Authorization", "Bearer $adminToken")
         }.andExpect { status { isNotFound() } }
     }
+
+    @Test
+    fun `admin approving pending student and faculty succeeds cleanly when email key is unset`() {
+        val suffix = UUID.randomUUID().toString().take(6)
+        val admin = userRepository.save(
+            User(
+                email = "adm_app_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Approval Admin",
+                role = UserRole.ADMIN,
+                status = UserStatus.ACTIVE
+            )
+        )
+        val pendingStudent = userRepository.save(
+            User(
+                email = "stu_app_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Pending Student",
+                role = UserRole.STUDENT,
+                status = UserStatus.PENDING,
+                branch = "MCA"
+            )
+        )
+        val pendingFaculty = userRepository.save(
+            User(
+                email = "fac_app_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Pending Faculty",
+                role = UserRole.FACULTY,
+                status = UserStatus.PENDING,
+                branch = "CSE",
+                employeeId = "EMP-$suffix"
+            )
+        )
+        val adminToken = jwtService.generateAccessToken(admin.id!!, admin.email, admin.role)
+
+        mockMvc.patch("/api/admin/users/${pendingStudent.id}/approve") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.status") { value("ACTIVE") }
+        }
+
+        mockMvc.patch("/api/admin/users/${pendingFaculty.id}/approve") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.status") { value("ACTIVE") }
+        }
+    }
 }

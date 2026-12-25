@@ -15,7 +15,8 @@ data class SecureAttendProperties(
     val auth: AuthProperties = AuthProperties(),
     val bootstrap: BootstrapProperties = BootstrapProperties(),
     val enrollment: EnrollmentProperties = EnrollmentProperties(),
-    val storage: StorageProperties = StorageProperties()
+    val storage: StorageProperties = StorageProperties(),
+    val email: EmailProperties = EmailProperties()
 )
 
 data class JwtProperties(
@@ -81,4 +82,13 @@ data class EnrollmentProperties(
 
 data class StorageProperties(
     val saveReviewPhotos: Boolean = true
+)
+
+data class EmailProperties(
+    val enabled: Boolean = true,
+    val resendApiKey: String = "",
+    val from: String = "KIET SecureAttend <noreply@secureattend.mudassar.cv>",
+    val portalUrl: String = "https://secureattend.mudassar.cv",
+    val apiBaseUrl: String = "https://api.resend.com",
+    val timeoutSeconds: Long = 10
 )

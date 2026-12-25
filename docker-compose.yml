@@ -49,6 +49,10 @@ services:
       ANOMALY_FLAG_THRESHOLD: ${ANOMALY_FLAG_THRESHOLD:-0.7}
       SAVE_REVIEW_PHOTOS: ${SAVE_REVIEW_PHOTOS:-true}
       ALLOW_SELF_DEVICE_REPLACE: ${ALLOW_SELF_DEVICE_REPLACE:-false}
+      EMAIL_ENABLED: ${EMAIL_ENABLED:-true}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-KIET SecureAttend <noreply@secureattend.mudassar.cv>}
+      PORTAL_URL: ${PORTAL_URL:-https://secureattend.mudassar.cv}
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:

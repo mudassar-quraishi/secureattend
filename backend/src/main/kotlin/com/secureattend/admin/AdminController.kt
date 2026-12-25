@@ -25,6 +25,7 @@ import com.secureattend.common.repository.ScanRepository
 import com.secureattend.common.repository.SessionRepository
 import com.secureattend.common.repository.UserRepository
 import com.secureattend.config.SecureAttendProperties
+import com.secureattend.notification.EmailService
 import jakarta.persistence.criteria.Predicate
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Email
@@ -284,6 +285,7 @@ class AdminController(
     private val reviewQueueRepository: ReviewQueueRepository,
     private val profileChangeRequestRepository: ProfileChangeRequestRepository,
     private val excelImportExportService: ExcelImportExportService,
+    private val emailService: EmailService,
     private val passwordEncoder: PasswordEncoder,
     private val props: SecureAttendProperties
 ) {
@@ -1041,10 +1043,16 @@ class AdminController(
     fun approveUser(@PathVariable userId: UUID): UserListItem {
         val user = userRepository.findById(userId)
             .orElseThrow { ResourceNotFoundException("User", userId.toString()) }
+        val previousStatus = user.status
         val updated = userRepository.save(
             user.copy(status = UserStatus.ACTIVE, updatedAt = Instant.now())
         )
         log.info("Admin approved user: {} ({})", updated.email, updated.id)
+        if (previousStatus == UserStatus.PENDING &&
+            (updated.role == UserRole.STUDENT || updated.role == UserRole.FACULTY)
+        ) {
+            emailService.sendAccountApprovedEmail(updated)
+        }
         return updated.toListItem()
     }
 

@@ -93,6 +93,14 @@ secureattend:
   storage:
     save-review-photos: ${SAVE_REVIEW_PHOTOS:true}
 
+  email:
+    enabled: ${EMAIL_ENABLED:true}
+    resend-api-key: ${RESEND_API_KEY:}
+    from: ${EMAIL_FROM:KIET SecureAttend <noreply@secureattend.mudassar.cv>}
+    portal-url: ${PORTAL_URL:https://secureattend.mudassar.cv}
+    api-base-url: ${RESEND_API_BASE_URL:https://api.resend.com}
+    timeout-seconds: ${EMAIL_TIMEOUT_SECONDS:10}
+
 # ----- Logging -----
 logging:
   level:
