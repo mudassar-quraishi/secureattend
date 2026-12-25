@@ -90,5 +90,6 @@ data class EmailProperties(
     val from: String = "KIET SecureAttend <noreply@secureattend.mudassar.cv>",
     val portalUrl: String = "https://secureattend.mudassar.cv",
     val apiBaseUrl: String = "https://api.resend.com",
-    val timeoutSeconds: Long = 10
+    val timeoutSeconds: Long = 10,
+    val resetTokenExpiryMinutes: Long = 30
 )

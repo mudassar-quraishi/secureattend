@@ -8,6 +8,8 @@ import org.springframework.http.MediaType
 import org.springframework.stereotype.Service
 import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.util.HtmlUtils
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.time.Year
 
@@ -43,6 +45,37 @@ class EmailService(
         }
 
         val payload = buildAccountApprovedPayload(user)
+        dispatchEmailAsync(user.email, "approval", payload)
+    }
+
+    /**
+     * Dispatches a KIET SecureAttend-themed password reset email asynchronously.
+     */
+    fun sendPasswordResetEmail(user: User, rawToken: String) {
+        if (!props.email.enabled) {
+            log.debug("Email disabled; skipping password reset email for {}", user.email)
+            return
+        }
+        if (props.email.resendApiKey.trim().isEmpty()) {
+            log.debug("RESEND_API_KEY not configured; skipping password reset email for {}", user.email)
+            return
+        }
+
+        val payload = buildPasswordResetPayload(user, rawToken)
+        dispatchEmailAsync(user.email, "password reset", payload)
+    }
+
+    /**
+     * Synchronous variant used internally and in tests to verify exact delivery status.
+     */
+    internal fun sendAccountApprovedEmailBlocking(user: User): Boolean =
+        dispatchEmailBlocking(user.email, "approval", buildAccountApprovedPayload(user))
+
+    internal fun sendPasswordResetEmailBlocking(user: User, rawToken: String): Boolean =
+        dispatchEmailBlocking(user.email, "password reset", buildPasswordResetPayload(user, rawToken))
+
+    private fun dispatchEmailAsync(recipient: String, kind: String, payload: Map<String, Any>) {
+        val apiKey = props.email.resendApiKey.trim()
         resendClient.post()
             .uri("/emails")
             .header("Authorization", "Bearer $apiKey")
@@ -52,15 +85,12 @@ class EmailService(
             .bodyToMono(String::class.java)
             .timeout(Duration.ofSeconds(props.email.timeoutSeconds))
             .subscribe(
-                { body -> log.info("Sent approval email to {} (response: {})", user.email, body) },
-                { err -> log.warn("Failed to send approval email to {}: {}", user.email, err.message) }
+                { body -> log.info("Sent {} email to {} (response: {})", kind, recipient, body) },
+                { err -> log.warn("Failed to send {} email to {}: {}", kind, recipient, err.message) }
             )
     }
 
-    /**
-     * Synchronous variant used internally and in tests to verify exact delivery status.
-     */
-    internal fun sendAccountApprovedEmailBlocking(user: User): Boolean {
+    private fun dispatchEmailBlocking(recipient: String, kind: String, payload: Map<String, Any>): Boolean {
         if (!props.email.enabled || props.email.resendApiKey.isBlank()) {
             return false
         }
@@ -69,15 +99,15 @@ class EmailService(
                 .uri("/emails")
                 .header("Authorization", "Bearer ${props.email.resendApiKey.trim()}")
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(buildAccountApprovedPayload(user))
+                .bodyValue(payload)
                 .retrieve()
                 .bodyToMono(String::class.java)
                 .timeout(Duration.ofSeconds(props.email.timeoutSeconds))
                 .block()
-            log.info("Sent approval email to {} (response: {})", user.email, response)
+            log.info("Sent {} email to {} (response: {})", kind, recipient, response)
             true
         } catch (ex: Exception) {
-            log.warn("Failed to send approval email to {}: {}", user.email, ex.message)
+            log.warn("Failed to send {} email to {}: {}", kind, recipient, ex.message)
             false
         }
     }
@@ -95,6 +125,103 @@ class EmailService(
             "html" to buildAccountApprovedHtml(user),
             "text" to buildAccountApprovedText(user)
         )
+    }
+
+    internal fun buildPasswordResetPayload(user: User, rawToken: String): Map<String, Any> {
+        return mapOf(
+            "from" to props.email.from.trim(),
+            "to" to listOf(user.email),
+            "subject" to "Reset Your KIET SecureAttend Password",
+            "html" to buildPasswordResetHtml(user, rawToken),
+            "text" to buildPasswordResetText(user, rawToken)
+        )
+    }
+
+    internal fun buildPasswordResetHtml(user: User, rawToken: String): String {
+        val portalBase = props.email.portalUrl.trim().trimEnd('/')
+        val encodedToken = URLEncoder.encode(rawToken, StandardCharsets.UTF_8)
+        val resetUrl = "$portalBase/reset-password?token=$encodedToken"
+        val expiryMinutes = props.email.resetTokenExpiryMinutes
+
+        val safeName = esc(user.fullName)
+        val safeEmail = esc(user.email)
+        val safeResetUrl = esc(resetUrl)
+
+        val bodyHtml = """
+              <!-- Status Pill -->
+              <div style="margin-bottom:16px;">
+                <span style="display:inline-block;padding:5px 12px;border-radius:999px;background-color:#FFF3ED;border:1px solid #FDBA74;color:#D65214;font-size:11px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;">
+                  &#128274;&nbsp;Password Reset Request
+                </span>
+              </div>
+
+              <h1 style="margin:0 0 10px 0;font-size:22px;line-height:1.3;font-weight:800;color:#0F172A;">
+                Reset your password, $safeName
+              </h1>
+              <p style="margin:0 0 22px 0;font-size:14.5px;line-height:1.6;color:#475569;">
+                We received a request to reset the password for your <strong>KIET SecureAttend</strong> account (<span style="color:#0F172A;font-weight:600;">$safeEmail</span>). Click the button below to choose a new password.
+              </p>
+
+              <!-- Security & Expiry Notice -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#F8FAFD;border:1px solid #E6ECF5;border-left:4px solid #F36621;border-radius:10px;padding:14px 16px;margin-bottom:26px;">
+                <tr>
+                  <td style="padding-bottom:6px;font-size:11px;font-weight:700;color:#1B4568;letter-spacing:0.8px;text-transform:uppercase;">
+                    Security Details
+                  </td>
+                </tr>
+                <tr>
+                  <td style="font-size:13px;line-height:1.6;color:#0F172A;">
+                    &bull;&nbsp;This link expires in <strong>$expiryMinutes minutes</strong> and can only be used <strong>once</strong>.<br />
+                    &bull;&nbsp;Your new password must be at least <strong>8 characters</strong> long.<br />
+                    &bull;&nbsp;If you did not request this reset, you can safely ignore this email &mdash; your password will remain unchanged.
+                  </td>
+                </tr>
+              </table>
+
+              <!-- CTA Button -->
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto 20px auto;">
+                <tr>
+                  <td align="center" style="border-radius:10px;background-color:#F36621;">
+                    <a href="$safeResetUrl" target="_blank" rel="noopener noreferrer"
+                       style="display:inline-block;padding:13px 28px;font-size:14px;font-weight:700;color:#FFFFFF;text-decoration:none;border-radius:10px;">
+                      Reset Password &rarr;
+                    </a>
+                  </td>
+                </tr>
+              </table>
+
+              <p style="margin:0;font-size:12px;line-height:1.5;color:#64748B;text-align:center;">
+                Button not working? Copy and open this link in your browser:<br />
+                <a href="$safeResetUrl" style="color:#1B4568;text-decoration:underline;word-break:break-all;">$safeResetUrl</a>
+              </p>
+        """.trimIndent()
+
+        return wrapEmailLayout(
+            title = "Reset Your Password — KIET SecureAttend",
+            footerNote = "This is an automated security email for your account. Never share your password reset link with anyone.",
+            bodyHtml = bodyHtml
+        )
+    }
+
+    internal fun buildPasswordResetText(user: User, rawToken: String): String {
+        val portalBase = props.email.portalUrl.trim().trimEnd('/')
+        val encodedToken = URLEncoder.encode(rawToken, StandardCharsets.UTF_8)
+        val resetUrl = "$portalBase/reset-password?token=$encodedToken"
+        val expiryMinutes = props.email.resetTokenExpiryMinutes
+        return """
+            KIET SecureAttend — Password Reset Request
+
+            Hello ${user.fullName},
+
+            We received a request to reset the password for your KIET SecureAttend account (${user.email}).
+
+            Reset your password using this link (valid for $expiryMinutes minutes, single-use):
+            $resetUrl
+
+            If you did not request this reset, you can safely ignore this email — your password will remain unchanged.
+
+            — KIET SecureAttend Institutional Attendance Portal
+        """.trimIndent()
     }
 
     internal fun buildAccountApprovedHtml(user: User): String {
@@ -176,43 +303,7 @@ class EmailService(
             """.trimIndent()
         }.joinToString("\n")
 
-        return """
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Account Approved — KIET SecureAttend</title>
-</head>
-<body style="margin:0;padding:0;background-color:#F6F8FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F172A;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#F6F8FC;padding:28px 14px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background-color:#FFFFFF;border:1px solid #E6ECF5;border-radius:16px;overflow:hidden;box-shadow:0 6px 24px rgba(15,23,42,0.06);">
-          <!-- KIET Navy Header -->
-          <tr>
-            <td style="background-color:#1B4568;background-image:linear-gradient(135deg,#1B4568 0%,#0B2033 100%);padding:26px 32px;">
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
-                <tr>
-                  <td style="width:48px;vertical-align:middle;">
-                    <img src="$safeLogoUrl" alt="KIET SecureAttend" width="42" height="42" style="display:block;border-radius:10px;background-color:#FFFFFF;padding:3px;" />
-                  </td>
-                  <td style="padding-left:14px;vertical-align:middle;">
-                    <div style="font-size:19px;font-weight:800;color:#FFFFFF;letter-spacing:-0.2px;">KIET SecureAttend</div>
-                    <div style="font-size:12px;color:#E2E8F0;margin-top:2px;">Institutional Attendance Portal</div>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-          <!-- Saffron Accent Strip -->
-          <tr>
-            <td style="height:4px;background-color:#F36621;font-size:0;line-height:0;">&nbsp;</td>
-          </tr>
-
-          <!-- Main Content -->
-          <tr>
-            <td style="padding:30px 32px 24px 32px;">
+        val bodyHtml = """
               <!-- Status Pill -->
               <div style="margin-bottom:16px;">
                 <span style="display:inline-block;padding:5px 12px;border-radius:999px;background-color:#ECFDF5;border:1px solid #A7F3D0;color:#047857;font-size:11px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;">
@@ -273,9 +364,58 @@ class EmailService(
                 Button not working? Copy and open this link in your browser:<br />
                 <a href="$safeLoginUrl" style="color:#1B4568;text-decoration:underline;word-break:break-all;">$safeLoginUrl</a>
               </p>
+        """.trimIndent()
+
+        return wrapEmailLayout(
+            title = "Account Approved — KIET SecureAttend",
+            footerNote = "This is an automated notification regarding your account status. If you did not register for this account, please contact your administrator.",
+            bodyHtml = bodyHtml
+        )
+    }
+
+    private fun wrapEmailLayout(title: String, footerNote: String, bodyHtml: String): String {
+        val portalBase = props.email.portalUrl.trim().trimEnd('/')
+        val safeLogoUrl = esc("$portalBase/icons/Icon-192.png")
+        val year = Year.now().value
+        return """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${esc(title)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F6F8FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F172A;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#F6F8FC;padding:28px 14px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background-color:#FFFFFF;border:1px solid #E6ECF5;border-radius:16px;overflow:hidden;box-shadow:0 6px 24px rgba(15,23,42,0.06);">
+          <!-- KIET Navy Header -->
+          <tr>
+            <td style="background-color:#1B4568;background-image:linear-gradient(135deg,#1B4568 0%,#0B2033 100%);padding:26px 32px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td style="width:48px;vertical-align:middle;">
+                    <img src="$safeLogoUrl" alt="KIET SecureAttend" width="42" height="42" style="display:block;border-radius:10px;background-color:#FFFFFF;padding:3px;" />
+                  </td>
+                  <td style="padding-left:14px;vertical-align:middle;">
+                    <div style="font-size:19px;font-weight:800;color:#FFFFFF;letter-spacing:-0.2px;">KIET SecureAttend</div>
+                    <div style="font-size:12px;color:#E2E8F0;margin-top:2px;">Institutional Attendance Portal</div>
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
-
+          <!-- Saffron Accent Strip -->
+          <tr>
+            <td style="height:4px;background-color:#F36621;font-size:0;line-height:0;">&nbsp;</td>
+          </tr>
+          <!-- Main Content -->
+          <tr>
+            <td style="padding:30px 32px 24px 32px;">
+              $bodyHtml
+            </td>
+          </tr>
           <!-- Footer -->
           <tr>
             <td style="background-color:#F8FAFD;border-top:1px solid #E6ECF5;padding:18px 32px;text-align:center;">
@@ -283,8 +423,7 @@ class EmailService(
                 KIET Deemed to be University &bull; SecureAttend
               </p>
               <p style="margin:0;font-size:11px;line-height:1.5;color:#64748B;">
-                &copy; $year KIET SecureAttend. This is an automated notification regarding your account status.
-                If you did not register for this account, please contact your administrator.
+                &copy; $year KIET SecureAttend. ${esc(footerNote)}
               </p>
             </td>
           </tr>

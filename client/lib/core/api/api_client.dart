@@ -189,6 +189,24 @@ class ApiClient {
     return response.data;
   }
 
+  Future<Map<String, dynamic>> forgotPassword(String email) async {
+    final response = await _dio.post('/auth/forgot-password', data: {
+      'email': email,
+    });
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
+  Future<Map<String, dynamic>> resetPasswordWithToken({
+    required String token,
+    required String newPassword,
+  }) async {
+    final response = await _dio.post('/auth/reset-password', data: {
+      'token': token,
+      'newPassword': newPassword,
+    });
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
   // ---- Enrollment ----
 
   Future<Map<String, dynamic>> enrollFace(List<int> imageBytes, String filename) async {

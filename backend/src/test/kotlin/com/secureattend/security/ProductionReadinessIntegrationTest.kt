@@ -9,6 +9,7 @@ import com.secureattend.common.entity.DeviceRegistration
 import com.secureattend.common.entity.FaceEmbedding
 import com.secureattend.common.entity.FacePhoto
 import com.secureattend.common.entity.FacePhotoType
+import com.secureattend.common.entity.PasswordResetToken
 import com.secureattend.common.entity.ReviewDecision
 import com.secureattend.common.entity.ReviewQueueEntry
 import com.secureattend.common.entity.Scan
@@ -25,6 +26,7 @@ import com.secureattend.common.repository.CourseRepository
 import com.secureattend.common.repository.DeviceRegistrationRepository
 import com.secureattend.common.repository.FaceEmbeddingRepository
 import com.secureattend.common.repository.FacePhotoRepository
+import com.secureattend.common.repository.PasswordResetTokenRepository
 import com.secureattend.common.repository.ProfileChangeRequestRepository
 import com.secureattend.common.repository.ReviewQueueRepository
 import com.secureattend.common.repository.ScanLayerResultRepository
@@ -117,6 +119,9 @@ class ProductionReadinessIntegrationTest {
 
     @Autowired
     private lateinit var faceEmbeddingRepository: FaceEmbeddingRepository
+
+    @Autowired
+    private lateinit var passwordResetTokenRepository: PasswordResetTokenRepository
 
     @Autowired
     private lateinit var qrTokenService: QrTokenService
@@ -2152,6 +2157,113 @@ class ProductionReadinessIntegrationTest {
         }.andExpect {
             status { isOk() }
             jsonPath("$.status") { value("ACTIVE") }
+        }
+    }
+
+    @Test
+    fun `forgot and reset password flow validates hashed single-use expiring tokens`() {
+        val suffix = UUID.randomUUID().toString().take(6)
+        val email = "pwd_reset_$suffix@kiet.edu"
+        val user = userRepository.save(
+            User(
+                email = email,
+                username = "pwd_$suffix",
+                passwordHash = passwordEncoder.encode("OldPass123!"),
+                fullName = "Reset Test Student",
+                role = UserRole.STUDENT,
+                status = UserStatus.ACTIVE,
+                branch = "CSE"
+            )
+        )
+
+        // Unknown email returns generic 200 (no account enumeration)
+        mockMvc.post("/api/auth/forgot-password") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"email":"nobody_$suffix@kiet.edu"}"""
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.message") { isNotEmpty() }
+        }
+
+        // Registered email also returns generic 200 and stores a hashed token (never plaintext)
+        mockMvc.post("/api/auth/forgot-password") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"email":"$email"}"""
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.message") { isNotEmpty() }
+        }
+        assertEquals(1, passwordResetTokenRepository.findByUserIdAndUsedAtIsNull(user.id!!).size)
+
+        // Helper SHA-256 matching AuthController
+        fun sha256(s: String): String =
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest(s.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+
+        // Invalid token is rejected with 400
+        mockMvc.post("/api/auth/reset-password") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"token":"invalid-token-value","newPassword":"NewStrongPass123!"}"""
+        }.andExpect {
+            status { isBadRequest() }
+        }
+
+        // Expired token is rejected with 400
+        val expiredRaw = "expired-$suffix-token"
+        passwordResetTokenRepository.save(
+            PasswordResetToken(
+                userId = user.id!!,
+                tokenHash = sha256(expiredRaw),
+                expiresAt = java.time.Instant.now().minusSeconds(60)
+            )
+        )
+        mockMvc.post("/api/auth/reset-password") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"token":"$expiredRaw","newPassword":"NewStrongPass123!"}"""
+        }.andExpect {
+            status { isBadRequest() }
+        }
+
+        // Valid token resets password, works for login, fails old password, and cannot be reused
+        val validRaw = "valid-$suffix-token"
+        passwordResetTokenRepository.save(
+            PasswordResetToken(
+                userId = user.id!!,
+                tokenHash = sha256(validRaw),
+                expiresAt = java.time.Instant.now().plusSeconds(1800)
+            )
+        )
+
+        mockMvc.post("/api/auth/reset-password") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"token":"$validRaw","newPassword":"NewStrongPass123!"}"""
+        }.andExpect {
+            status { isOk() }
+        }
+
+        // Reuse fails with 400
+        mockMvc.post("/api/auth/reset-password") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"token":"$validRaw","newPassword":"AnotherStrongPass123!"}"""
+        }.andExpect {
+            status { isBadRequest() }
+        }
+
+        // Old password fails; new password succeeds
+        mockMvc.post("/api/auth/login") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"email":"$email","password":"OldPass123!"}"""
+        }.andExpect {
+            status { isUnauthorized() }
+        }
+
+        mockMvc.post("/api/auth/login") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"email":"$email","password":"NewStrongPass123!"}"""
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.accessToken") { isNotEmpty() }
         }
     }
 }

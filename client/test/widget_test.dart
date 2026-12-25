@@ -9,8 +9,10 @@ import 'package:secureattend/core/widgets/profile_edit_dialog.dart';
 import 'package:secureattend/features/admin/presentation/admin_dashboard_screen.dart';
 import 'package:secureattend/features/admin/presentation/widgets/admin_erp_views.dart';
 import 'package:secureattend/features/admin/presentation/widgets/admin_form_dialogs.dart';
+import 'package:secureattend/features/auth/presentation/forgot_password_screen.dart';
 import 'package:secureattend/features/auth/presentation/login_screen.dart';
 import 'package:secureattend/features/auth/presentation/register_screen.dart';
+import 'package:secureattend/features/auth/presentation/reset_password_screen.dart';
 import 'package:secureattend/features/scan/presentation/widgets/student_location_card.dart';
 import 'package:secureattend/features/session/presentation/widgets/edit_session_settings_dialog.dart';
 import 'package:secureattend/features/session/presentation/widgets/faculty_students_view.dart';
@@ -50,6 +52,52 @@ void main() {
     await tester.pump();
 
     expect(find.text('Password is required'), findsOneWidget);
+    expect(find.text('Forgot Password?'), findsOneWidget);
+  });
+
+  testWidgets('ForgotPasswordScreen and ResetPasswordScreen validate inputs cleanly',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: ForgotPasswordScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.showKeyboard(find.byType(TextFormField));
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(find.text('Email address is required'), findsOneWidget);
+
+    // Missing token shows clear error + request-new-link CTA
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: ResetPasswordScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Request New Reset Link'), findsOneWidget);
+
+    // Valid token renders password fields and validates mismatch
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: ResetPasswordScreen(token: 'sample-token')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'NewPass123!');
+    await tester.enterText(fields.at(1), 'DifferentPass123!');
+    await tester.tap(find.text('Update Password'));
+    await tester.pump();
+    expect(find.text('Passwords do not match'), findsOneWidget);
   });
 
   testWidgets('ErpResponsiveDataTable fills wide container without trailing gap',

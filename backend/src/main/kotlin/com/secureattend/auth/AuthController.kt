@@ -1,5 +1,6 @@
 package com.secureattend.auth
 
+import com.secureattend.common.entity.PasswordResetToken
 import com.secureattend.common.entity.User
 import com.secureattend.common.entity.UserRole
 import com.secureattend.common.entity.UserStatus
@@ -8,8 +9,10 @@ import com.secureattend.common.exception.AccountPendingException
 import com.secureattend.common.exception.InvalidCredentialsException
 import com.secureattend.common.exception.ResourceAlreadyExistsException
 import com.secureattend.common.exception.ResourceNotFoundException
+import com.secureattend.common.repository.PasswordResetTokenRepository
 import com.secureattend.common.repository.UserRepository
 import com.secureattend.config.SecureAttendProperties
+import com.secureattend.notification.EmailService
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Email
 import jakarta.validation.constraints.NotBlank
@@ -18,8 +21,13 @@ import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.crypto.password.PasswordEncoder
+import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.*
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.time.Duration
 import java.time.Instant
+import java.util.Base64
 import java.util.UUID
 
 // ---- DTOs ----
@@ -50,6 +58,15 @@ data class RefreshRequest(
 
 data class ChangePasswordRequest(
     @field:NotBlank val currentPassword: String,
+    @field:NotBlank @field:Size(min = 8) val newPassword: String
+)
+
+data class ForgotPasswordRequest(
+    @field:Email @field:NotBlank val email: String
+)
+
+data class ResetPasswordWithTokenRequest(
+    @field:NotBlank val token: String,
     @field:NotBlank @field:Size(min = 8) val newPassword: String
 )
 
@@ -90,12 +107,15 @@ data class RefreshResponse(
 @RequestMapping("/api/auth")
 class AuthController(
     private val userRepository: UserRepository,
+    private val passwordResetTokenRepository: PasswordResetTokenRepository,
+    private val emailService: EmailService,
     private val passwordEncoder: PasswordEncoder,
     private val jwtService: JwtService,
     private val props: SecureAttendProperties
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val employeeIdRegex = Regex("^[A-Za-z0-9][A-Za-z0-9._/-]{1,49}$")
+    private val secureRandom = SecureRandom()
 
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
@@ -305,6 +325,94 @@ class AuthController(
         user.updatedAt = Instant.now()
         userRepository.save(user)
         return mapOf("message" to "Password changed successfully")
+    }
+
+    @PostMapping("/forgot-password")
+    @Transactional
+    fun forgotPassword(@Valid @RequestBody request: ForgotPasswordRequest): Map<String, String> {
+        val genericMessage = "If an active account exists for that email address, a password reset link has been sent."
+        val normalizedEmail = request.email.trim().lowercase()
+        val user = userRepository.findByEmail(normalizedEmail)
+        if (user == null || user.status == UserStatus.DEACTIVATED) {
+            log.info("Forgot-password request ignored (no eligible account) for {}", normalizedEmail)
+            return mapOf("message" to genericMessage)
+        }
+
+        val userId = user.id!!
+        val now = Instant.now()
+        // Invalidate any previously issued unused reset tokens for this user
+        passwordResetTokenRepository.findByUserIdAndUsedAtIsNull(userId).forEach { existing ->
+            existing.usedAt = now
+            passwordResetTokenRepository.save(existing)
+        }
+
+        val rawBytes = ByteArray(32)
+        secureRandom.nextBytes(rawBytes)
+        val rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(rawBytes)
+        val tokenHash = sha256Hex(rawToken)
+        val expiresAt = now.plus(Duration.ofMinutes(props.email.resetTokenExpiryMinutes))
+
+        passwordResetTokenRepository.save(
+            PasswordResetToken(
+                userId = userId,
+                tokenHash = tokenHash,
+                expiresAt = expiresAt
+            )
+        )
+
+        emailService.sendPasswordResetEmail(user, rawToken)
+        log.info("Password reset token issued for user {} (expires at {})", user.email, expiresAt)
+        return mapOf("message" to genericMessage)
+    }
+
+    @PostMapping("/reset-password")
+    @Transactional
+    fun resetPassword(@Valid @RequestBody request: ResetPasswordWithTokenRequest): Map<String, String> {
+        val tokenHash = sha256Hex(request.token.trim())
+        val resetToken = passwordResetTokenRepository.findByTokenHash(tokenHash)
+            ?: throw com.secureattend.common.exception.ValidationException(
+                "token",
+                "This password reset link is invalid or has expired. Please request a new one."
+            )
+
+        val now = Instant.now()
+        if (resetToken.usedAt != null || !resetToken.expiresAt.isAfter(now)) {
+            throw com.secureattend.common.exception.ValidationException(
+                "token",
+                "This password reset link is invalid or has expired. Please request a new one."
+            )
+        }
+
+        val user = userRepository.findById(resetToken.userId)
+            .orElseThrow {
+                com.secureattend.common.exception.ValidationException(
+                    "token",
+                    "This password reset link is invalid or has expired. Please request a new one."
+                )
+            }
+        if (user.status == UserStatus.DEACTIVATED) {
+            throw AccountDeactivatedException()
+        }
+
+        user.passwordHash = passwordEncoder.encode(request.newPassword)
+        user.updatedAt = now
+        userRepository.save(user)
+
+        resetToken.usedAt = now
+        passwordResetTokenRepository.save(resetToken)
+        // Mark any other outstanding unused tokens for this user as used
+        passwordResetTokenRepository.findByUserIdAndUsedAtIsNull(user.id!!).forEach { other ->
+            other.usedAt = now
+            passwordResetTokenRepository.save(other)
+        }
+
+        log.info("Password successfully reset via email token for {}", user.email)
+        return mapOf("message" to "Your password has been reset successfully. You can now sign in.")
+    }
+
+    private fun sha256Hex(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
     }
 
     private fun User.toResponse() = UserResponse(

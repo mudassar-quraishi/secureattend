@@ -18,6 +18,7 @@ import com.secureattend.common.repository.CourseRepository
 import com.secureattend.common.repository.DeviceRegistrationRepository
 import com.secureattend.common.repository.FaceEmbeddingRepository
 import com.secureattend.common.repository.FacePhotoRepository
+import com.secureattend.common.repository.PasswordResetTokenRepository
 import com.secureattend.common.repository.ProfileChangeRequestRepository
 import com.secureattend.common.repository.ReviewQueueRepository
 import com.secureattend.common.repository.ScanLayerResultRepository
@@ -284,6 +285,7 @@ class AdminController(
     private val scanLayerResultRepository: ScanLayerResultRepository,
     private val reviewQueueRepository: ReviewQueueRepository,
     private val profileChangeRequestRepository: ProfileChangeRequestRepository,
+    private val passwordResetTokenRepository: PasswordResetTokenRepository,
     private val excelImportExportService: ExcelImportExportService,
     private val emailService: EmailService,
     private val passwordEncoder: PasswordEncoder,
@@ -996,6 +998,7 @@ class AdminController(
                 }
                 profileChangeRequestRepository.delete(req)
             }
+            passwordResetTokenRepository.deleteByUserId(userId)
             // Preserve review history for other students if this user acted as reviewer
             reviewQueueRepository.findByReviewedBy(userId).forEach { entry ->
                 entry.reviewedBy = null

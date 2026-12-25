@@ -199,3 +199,10 @@ interface ProfileChangeRequestRepository : JpaRepository<ProfileChangeRequest, U
         userIds: Collection<UUID>
     ): List<ProfileChangeRequest>
 }
+
+@Repository
+interface PasswordResetTokenRepository : JpaRepository<PasswordResetToken, UUID> {
+    fun findByTokenHash(tokenHash: String): PasswordResetToken?
+    fun findByUserIdAndUsedAtIsNull(userId: UUID): List<PasswordResetToken>
+    fun deleteByUserId(userId: UUID)
+}

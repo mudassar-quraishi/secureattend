@@ -100,6 +100,7 @@ secureattend:
     portal-url: ${PORTAL_URL:https://secureattend.mudassar.cv}
     api-base-url: ${RESEND_API_BASE_URL:https://api.resend.com}
     timeout-seconds: ${EMAIL_TIMEOUT_SECONDS:10}
+    reset-token-expiry-minutes: ${RESET_TOKEN_EXPIRY_MINUTES:30}
 
 # ----- Logging -----
 logging:

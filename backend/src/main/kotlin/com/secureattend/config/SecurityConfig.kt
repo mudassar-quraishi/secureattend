@@ -42,7 +42,13 @@ class SecurityConfig(
                 auth
                     // Health & Auth endpoints
                     .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
-                    .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/refresh").permitAll()
+                    .requestMatchers(
+                        "/api/auth/login",
+                        "/api/auth/register",
+                        "/api/auth/refresh",
+                        "/api/auth/forgot-password",
+                        "/api/auth/reset-password"
+                    ).permitAll()
                     .requestMatchers("/api/auth/me").authenticated()
                     // WebSocket handshake endpoint (STOMP frames authenticated in WebSocketConfig channel interceptor)
                     .requestMatchers("/ws/**").permitAll()
