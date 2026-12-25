@@ -9,13 +9,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install system dependencies for OpenCV & curl for model download / healthcheck
+# Install system dependencies for OpenCV, C++ build tools for insightface, & curl for healthcheck
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libglib2.0-0 libsm6 libxext6 libxrender-dev libgomp1 curl \
+    libglib2.0-0 libsm6 libxext6 libxrender-dev libgomp1 curl build-essential \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir setuptools wheel cython "numpy==1.26.4" \
+    && pip install --no-cache-dir --no-build-isolation -r requirements.txt
 
 # Pre-bake InsightFace buffalo_s weights and MiniFASNetV2 anti-spoof ONNX model into image
 RUN mkdir -p /app/.insightface && python -c "\
