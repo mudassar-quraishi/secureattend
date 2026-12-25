@@ -106,15 +106,15 @@ def test_minifasnet_onnx_liveness_live_vs_spoof():
     )
     mock_app = MagicMock()
     mock_app.get.return_value = [fake_face]
-    dummy_img = np.zeros((480, 640, 3), dtype=np.uint8)
+    dummy_img = np.full((480, 640, 3), 200, dtype=np.uint8)
 
     mock_session = MagicMock()
 
     with patch("app.face.service._face_app", mock_app), patch(
         "app.face.service._liveness_session", mock_session
     ), patch("app.face.service._liveness_input_name", "input"):
-        # Live prediction (class 0 highest)
-        mock_session.run.return_value = [np.array([[3.5, -1.0, -1.0]], dtype=np.float32)]
+        # Live prediction (Silent-Face upstream class 1 is real/live)
+        mock_session.run.return_value = [np.array([[-1.0, 3.5, -1.0]], dtype=np.float32)]
         match, sim, liveness_ok, detail = FaceService.verify_face_and_liveness(
             image=dummy_img,
             stored_embedding=vec,
@@ -125,6 +125,20 @@ def test_minifasnet_onnx_liveness_live_vs_spoof():
         assert sim == 1.0
         assert liveness_ok is True
         assert "Liveness OK" in detail
+        # Verify raw BGR [0, 255] float32 scaling (no /255 normalization)
+        passed_tensor = mock_session.run.call_args[0][1]["input"]
+        assert passed_tensor.shape == (1, 3, 80, 80)
+        assert float(passed_tensor.max()) > 1.0
+
+        # Print spoof prediction (class 0 highest)
+        mock_session.run.return_value = [np.array([[3.5, -1.0, -1.0]], dtype=np.float32)]
+        match, sim, liveness_ok, detail = FaceService.verify_face_and_liveness(
+            image=dummy_img,
+            stored_embedding=vec,
+            similarity_threshold=0.55,
+        )
+        assert liveness_ok is False
+        assert "Anti-spoof check failed" in detail
 
         # Replay spoof prediction (class 2 highest)
         mock_session.run.return_value = [np.array([[-1.5, 0.2, 3.0]], dtype=np.float32)]

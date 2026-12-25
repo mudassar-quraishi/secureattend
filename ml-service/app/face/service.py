@@ -176,7 +176,7 @@ class FaceService:
 
     @staticmethod
     def _crop_for_minifasnet(image: np.ndarray, bbox, scale: float = 2.7, out_size: Tuple[int, int] = (80, 80)) -> np.ndarray:
-        """Crop face with 2.7x context scale margin expected by MiniFASNetV2."""
+        """Crop face with 2.7x context scale margin matching Silent-Face-Anti-Spoofing CropImage._get_new_box."""
         src_h, src_w = image.shape[:2]
         x1, y1, x2, y2 = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
         box_w = max(1.0, x2 - x1)
@@ -189,27 +189,50 @@ class FaceService:
         center_x = x1 + box_w / 2.0
         center_y = y1 + box_h / 2.0
 
-        left = max(0, int(center_x - new_w / 2.0))
-        top = max(0, int(center_y - new_h / 2.0))
-        right = min(src_w - 1, int(center_x + new_w / 2.0))
-        bottom = min(src_h - 1, int(center_y + new_h / 2.0))
+        left = center_x - new_w / 2.0
+        top = center_y - new_h / 2.0
+        right = center_x + new_w / 2.0
+        bottom = center_y + new_h / 2.0
 
-        crop = image[top : bottom + 1, left : right + 1]
+        if left < 0:
+            right -= left
+            left = 0.0
+        if top < 0:
+            bottom -= top
+            top = 0.0
+        if right > src_w - 1:
+            left -= right - src_w + 1
+            right = float(src_w - 1)
+        if bottom > src_h - 1:
+            top -= bottom - src_h + 1
+            bottom = float(src_h - 1)
+
+        left_i = max(0, int(left))
+        top_i = max(0, int(top))
+        right_i = min(src_w - 1, int(right))
+        bottom_i = min(src_h - 1, int(bottom))
+
+        crop = image[top_i : bottom_i + 1, left_i : right_i + 1]
         if crop.size == 0:
             crop = image
         return cv2.resize(crop, out_size)
 
     @staticmethod
     def _run_minifasnet_liveness(image: np.ndarray, bbox) -> Tuple[float, float, float]:
-        """Run MiniFASNetV2 ONNX model returning (live_prob, print_prob, replay_prob)."""
+        """Run MiniFASNetV2 ONNX model returning (live_prob, print_prob, replay_prob).
+
+        Upstream minivision-ai/Silent-Face-Anti-Spoofing weights expect raw BGR float32
+        pixels in [0, 255] (no /255 scaling; see src/data_io/functional.py) and output
+        logits in order [fake_0/print, real/live, fake_2/replay] (see test.py: label == 1 is real).
+        """
         crop = FaceService._crop_for_minifasnet(image, bbox)
-        blob = crop.astype(np.float32) / 255.0
+        blob = crop.astype(np.float32)
         blob = np.transpose(blob, (2, 0, 1))
         tensor = np.expand_dims(blob, axis=0)
 
         outputs = _liveness_session.run(None, {_liveness_input_name: tensor})
         probs = _softmax(outputs[0][0])
-        return float(probs[0]), float(probs[1]), float(probs[2])
+        return float(probs[1]), float(probs[0]), float(probs[2])
 
     @staticmethod
     def _evaluate_liveness(face, image: np.ndarray) -> Tuple[bool, str]:
