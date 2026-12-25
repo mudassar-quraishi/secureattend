@@ -1,12 +1,15 @@
 package com.secureattend.admin
 
 import com.secureattend.common.entity.Course
+import com.secureattend.common.entity.PasswordResetToken
 import com.secureattend.common.entity.User
 import com.secureattend.common.entity.UserRole
 import com.secureattend.common.entity.UserStatus
 import com.secureattend.common.exception.ValidationException
+import com.secureattend.common.repository.PasswordResetTokenRepository
 import com.secureattend.common.repository.UserRepository
 import com.secureattend.config.SecureAttendProperties
+import com.secureattend.notification.EmailService
 import org.apache.poi.ss.usermodel.DataFormatter
 import org.apache.poi.ss.usermodel.FillPatternType
 import org.apache.poi.ss.usermodel.IndexedColors
@@ -17,8 +20,13 @@ import org.springframework.stereotype.Service
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.time.Duration
+import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Base64
 
 data class ImportRowError(
     val rowNumber: Int,
@@ -31,16 +39,20 @@ data class BulkImportResult(
     val totalRows: Int,
     val createdCount: Int,
     val skippedCount: Int,
+    val inviteEmailsQueued: Int = 0,
     val errors: List<ImportRowError>
 )
 
 @Service
 class ExcelImportExportService(
     private val userRepository: UserRepository,
+    private val passwordResetTokenRepository: PasswordResetTokenRepository,
+    private val emailService: EmailService,
     private val passwordEncoder: PasswordEncoder,
     private val props: SecureAttendProperties
 ) {
     private val dataFormatter = DataFormatter()
+    private val secureRandom = SecureRandom()
     private val emailRegex = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
     private val usernameRegex = Regex("^[a-zA-Z0-9_]{3,30}$")
     private val rollNoRegex = Regex("^[0-9]+$")
@@ -65,7 +77,7 @@ class ExcelImportExportService(
                 listOf("fullName", "Required", "Student full name"),
                 listOf("email", "Required", "Unique institutional email ($domainHint)"),
                 listOf("username", "Optional", "3-30 chars (letters, numbers, underscore)"),
-                listOf("password", "Required unless default set", "Minimum 8 characters"),
+                listOf("password", "Optional", "Min 8 chars — leave blank to let user set via emailed link"),
                 listOf("rollNo", "Optional (Recommended)", "Numeric university roll number"),
                 listOf("branch", "Optional (Recommended)", "e.g. CSE, CSE-AIML, IT, ECE, MCA"),
                 listOf("section", "Optional", "e.g. A, B, C"),
@@ -83,7 +95,7 @@ class ExcelImportExportService(
                 listOf("fullName", "Required", "Faculty full name"),
                 listOf("email", "Required", "Unique institutional email ($domainHint)"),
                 listOf("username", "Optional", "3-30 chars (letters, numbers, underscore)"),
-                listOf("password", "Required unless default set", "Minimum 8 characters"),
+                listOf("password", "Optional", "Min 8 chars — leave blank to let user set via emailed link"),
                 listOf("employeeId", "Optional (Recommended)", "College-assigned Employee ID (e.g. EMP-2001)"),
                 listOf("branch", "Optional (Recommended)", "Department / Branch (e.g. CSE, IT)")
             )
@@ -206,10 +218,11 @@ class ExcelImportExportService(
             if (username != null) seenUsernames += username
             if (role == UserRole.FACULTY && employeeId != null) seenEmployeeIds += employeeId.lowercase()
 
+            val rawPassword = password ?: generateRandomToken()
             toSave += User(
                 email = validEmail,
                 username = username,
-                passwordHash = passwordEncoder.encode(password!!),
+                passwordHash = passwordEncoder.encode(rawPassword),
                 fullName = fullName!!,
                 role = role,
                 status = UserStatus.ACTIVE,
@@ -223,8 +236,25 @@ class ExcelImportExportService(
             )
         }
 
+        var inviteEmailsQueued = 0
         if (toSave.isNotEmpty()) {
-            userRepository.saveAll(toSave)
+            val savedUsers = userRepository.saveAll(toSave)
+            val now = Instant.now()
+            val expiresAt = now.plus(Duration.ofHours(props.email.inviteTokenExpiryHours))
+            for (createdUser in savedUsers) {
+                val userId = createdUser.id ?: continue
+                val rawToken = generateRandomToken()
+                passwordResetTokenRepository.save(
+                    PasswordResetToken(
+                        userId = userId,
+                        tokenHash = sha256Hex(rawToken),
+                        expiresAt = expiresAt
+                    )
+                )
+                if (emailService.sendAccountInviteEmail(createdUser, rawToken)) {
+                    inviteEmailsQueued++
+                }
+            }
         }
 
         return BulkImportResult(
@@ -232,8 +262,20 @@ class ExcelImportExportService(
             totalRows = rows.size,
             createdCount = toSave.size,
             skippedCount = errors.size,
+            inviteEmailsQueued = inviteEmailsQueued,
             errors = errors
         )
+    }
+
+    private fun generateRandomToken(): String {
+        val rawBytes = ByteArray(32)
+        secureRandom.nextBytes(rawBytes)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(rawBytes)
+    }
+
+    private fun sha256Hex(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
     }
 
     /**
@@ -368,7 +410,7 @@ class ExcelImportExportService(
                 return "Duplicate username already taken"
             }
         }
-        if (password.isNullOrBlank() || password.length < 8) {
+        if (!password.isNullOrBlank() && password.length < 8) {
             return "Password must be at least 8 characters"
         }
         if (role == UserRole.STUDENT) {

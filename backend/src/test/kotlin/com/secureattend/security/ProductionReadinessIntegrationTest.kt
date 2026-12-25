@@ -2266,4 +2266,52 @@ class ProductionReadinessIntegrationTest {
             jsonPath("$.accessToken") { isNotEmpty() }
         }
     }
+
+    @Test
+    fun `excel import allows blank password and creates password setup token for imported users`() {
+        val suffix = UUID.randomUUID().toString().take(6)
+        val admin = userRepository.save(
+            User(
+                email = "adm_imp_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Import Admin",
+                role = UserRole.ADMIN,
+                status = UserStatus.ACTIVE
+            )
+        )
+        val adminToken = jwtService.generateAccessToken(admin.id!!, admin.email, admin.role)
+
+        val validEmail = "imp_stu_$suffix@kiet.edu"
+        val shortPassEmail = "imp_bad_$suffix@kiet.edu"
+        val csv = """
+            fullName,email,username,password,rollNo,branch,section,year,semester
+            Imported Student,$validEmail,imp_stu_$suffix,,2300290100999,CSE,A,3,5
+            Bad Pass Student,$shortPassEmail,imp_bad_$suffix,123,2300290100998,CSE,A,3,5
+        """.trimIndent()
+
+        val file = MockMultipartFile(
+            "file",
+            "students.csv",
+            "text/csv",
+            csv.toByteArray(Charsets.UTF_8)
+        )
+
+        mockMvc.multipart("/api/admin/users/import") {
+            header("Authorization", "Bearer $adminToken")
+            param("role", "STUDENT")
+            file(file)
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.createdCount") { value(1) }
+            jsonPath("$.skippedCount") { value(1) }
+            jsonPath("$.inviteEmailsQueued") { value(0) }
+        }
+
+        val createdUser = userRepository.findByEmail(validEmail)!!
+        assertEquals(UserStatus.ACTIVE, createdUser.status)
+        val tokens = passwordResetTokenRepository.findByUserIdAndUsedAtIsNull(createdUser.id!!)
+        assertEquals(1, tokens.size)
+        assertTrue(tokens.first().expiresAt.isAfter(java.time.Instant.now().plusSeconds(23 * 3600L)))
+        assertEquals(null, userRepository.findByEmail(shortPassEmail))
+    }
 }

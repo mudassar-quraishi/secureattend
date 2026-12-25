@@ -238,7 +238,7 @@ class _ExcelImportDialogState extends ConsumerState<ExcelImportDialog> {
                 obscureText: true,
                 decoration: const InputDecoration(
                   labelText: 'Fallback Default Password (Optional)',
-                  hintText: 'Used if password cell is empty (min 8 chars)',
+                  hintText: 'Leave empty to let users set their own via email',
                   prefixIcon: Icon(Icons.lock_outline, size: 18),
                 ),
               ),
@@ -272,6 +272,19 @@ class _ExcelImportDialogState extends ConsumerState<ExcelImportDialog> {
                         'Import Complete: ${_result!['createdCount']} created, ${_result!['skippedCount']} skipped (of ${_result!['totalRows']} rows)',
                         style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.kietNavy),
                       ),
+                      if (((_result!['inviteEmailsQueued'] as num?)?.toInt() ?? 0) > 0) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          '${_result!['inviteEmailsQueued']} welcome email(s) queued with password-setup links.',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.successColor),
+                        ),
+                      ] else if (((_result!['createdCount'] as num?)?.toInt() ?? 0) > 0) ...[
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Password-setup tokens created. Configure RESEND_API_KEY on the server to email links automatically.',
+                          style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                        ),
+                      ],
                       if (((_result!['errors'] as List?) ?? []).isNotEmpty) ...[
                         const SizedBox(height: 8),
                         ConstrainedBox(

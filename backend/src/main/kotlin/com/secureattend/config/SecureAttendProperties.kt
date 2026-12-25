@@ -91,5 +91,6 @@ data class EmailProperties(
     val portalUrl: String = "https://secureattend.mudassar.cv",
     val apiBaseUrl: String = "https://api.resend.com",
     val timeoutSeconds: Long = 10,
-    val resetTokenExpiryMinutes: Long = 30
+    val resetTokenExpiryMinutes: Long = 30,
+    val inviteTokenExpiryHours: Long = 24
 )

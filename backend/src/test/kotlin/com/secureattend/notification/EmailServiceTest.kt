@@ -180,6 +180,66 @@ class EmailServiceTest {
     }
 
     @Test
+    fun `sends themed account invite email for imported users with 24h setup link`() {
+        val capturedBody = AtomicReference<String>()
+        val server = HttpServer.create(InetSocketAddress(0), 0)
+        server.createContext("/emails") { exchange ->
+            capturedBody.set(exchange.requestBody.bufferedReader().readText())
+            val resp = """{"id":"email_invite_789"}""".toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, resp.size.toLong())
+            exchange.responseBody.use { it.write(resp) }
+        }
+        server.start()
+
+        try {
+            val port = server.address.port
+            val service = EmailService(
+                SecureAttendProperties(
+                    email = EmailProperties(
+                        enabled = true,
+                        resendApiKey = "re_test_key",
+                        from = "KIET SecureAttend <noreply@secureattend.mudassar.cv>",
+                        portalUrl = "https://secureattend.mudassar.cv",
+                        apiBaseUrl = "http://127.0.0.1:$port",
+                        timeoutSeconds = 5,
+                        inviteTokenExpiryHours = 24
+                    )
+                )
+            )
+            val faculty = User(
+                email = "meera.singh@kiet.edu",
+                username = "dr_meera",
+                passwordHash = "hash",
+                fullName = "Dr. Meera <Singh>",
+                role = UserRole.FACULTY,
+                status = UserStatus.ACTIVE,
+                branch = "CSE",
+                employeeId = "EMP-2001"
+            )
+
+            assertTrue(service.sendAccountInviteEmailBlocking(faculty, "inv_tok/123"))
+
+            val json = objectMapper.readTree(capturedBody.get())
+            assertEquals("Welcome to KIET SecureAttend — Set Your Faculty Password", json["subject"].asText())
+            val html = json["html"].asText()
+            assertTrue(html.contains("#1B4568"))
+            assertTrue(html.contains("#F36621"))
+            assertTrue(html.contains("24 hours"))
+            assertTrue(html.contains("EMP-2001"))
+            assertTrue(html.contains("https://secureattend.mudassar.cv/reset-password?token=inv_tok%2F123"))
+            assertFalse(html.contains("<Singh>"))
+            assertTrue(html.contains("&lt;Singh&gt;"))
+
+            val text = json["text"].asText()
+            assertTrue(text.contains("https://secureattend.mudassar.cv/reset-password?token=inv_tok%2F123"))
+            assertTrue(text.contains("24 hours"))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun `skips sending when disabled or api key missing and handles provider failure gracefully`() {
         val calls = AtomicInteger(0)
         val server = HttpServer.create(InetSocketAddress(0), 0)

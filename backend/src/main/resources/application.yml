@@ -101,6 +101,7 @@ secureattend:
     api-base-url: ${RESEND_API_BASE_URL:https://api.resend.com}
     timeout-seconds: ${EMAIL_TIMEOUT_SECONDS:10}
     reset-token-expiry-minutes: ${RESET_TOKEN_EXPIRY_MINUTES:30}
+    invite-token-expiry-hours: ${INVITE_TOKEN_EXPIRY_HOURS:24}
 
 # ----- Logging -----
 logging:

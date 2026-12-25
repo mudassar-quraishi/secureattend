@@ -66,6 +66,24 @@ class EmailService(
     }
 
     /**
+     * Dispatches a KIET SecureAttend-themed account invite email asynchronously so newly
+     * imported students/faculty can set their own password.
+     */
+    fun sendAccountInviteEmail(user: User, rawToken: String): Boolean {
+        if (!props.email.enabled) {
+            log.debug("Email disabled; skipping invite email for {}", user.email)
+            return false
+        }
+        if (props.email.resendApiKey.trim().isEmpty()) {
+            log.debug("RESEND_API_KEY not configured; skipping invite email for {}", user.email)
+            return false
+        }
+
+        dispatchEmailAsync(user.email, "account invite", buildAccountInvitePayload(user, rawToken))
+        return true
+    }
+
+    /**
      * Synchronous variant used internally and in tests to verify exact delivery status.
      */
     internal fun sendAccountApprovedEmailBlocking(user: User): Boolean =
@@ -73,6 +91,9 @@ class EmailService(
 
     internal fun sendPasswordResetEmailBlocking(user: User, rawToken: String): Boolean =
         dispatchEmailBlocking(user.email, "password reset", buildPasswordResetPayload(user, rawToken))
+
+    internal fun sendAccountInviteEmailBlocking(user: User, rawToken: String): Boolean =
+        dispatchEmailBlocking(user.email, "account invite", buildAccountInvitePayload(user, rawToken))
 
     private fun dispatchEmailAsync(recipient: String, kind: String, payload: Map<String, Any>) {
         val apiKey = props.email.resendApiKey.trim()
@@ -224,6 +245,142 @@ class EmailService(
         """.trimIndent()
     }
 
+    internal fun buildAccountInvitePayload(user: User, rawToken: String): Map<String, Any> {
+        val roleLabel = when (user.role) {
+            UserRole.STUDENT -> "Student"
+            UserRole.FACULTY -> "Faculty"
+            UserRole.ADMIN -> "Administrator"
+        }
+        return mapOf(
+            "from" to props.email.from.trim(),
+            "to" to listOf(user.email),
+            "subject" to "Welcome to KIET SecureAttend — Set Your $roleLabel Password",
+            "html" to buildAccountInviteHtml(user, rawToken),
+            "text" to buildAccountInviteText(user, rawToken)
+        )
+    }
+
+    internal fun buildAccountInviteHtml(user: User, rawToken: String): String {
+        val roleLabel = when (user.role) {
+            UserRole.STUDENT -> "Student"
+            UserRole.FACULTY -> "Faculty"
+            UserRole.ADMIN -> "Administrator"
+        }
+        val portalBase = props.email.portalUrl.trim().trimEnd('/')
+        val encodedToken = URLEncoder.encode(rawToken, StandardCharsets.UTF_8)
+        val setPasswordUrl = "$portalBase/reset-password?token=$encodedToken"
+        val expiryHours = props.email.inviteTokenExpiryHours
+
+        val safeName = esc(user.fullName)
+        val safeEmail = esc(user.email)
+        val safeRole = esc(roleLabel)
+        val safeUrl = esc(setPasswordUrl)
+
+        val detailRows = buildAccountSummaryRows(user, safeName, safeEmail, safeRole)
+        val rowsHtml = renderSummaryRowsHtml(detailRows)
+
+        val nextStepHint = if (user.role == UserRole.FACULTY) {
+            "After setting your password, sign in to manage your courses, start live attendance sessions, and monitor student attendance."
+        } else {
+            "After setting your password, sign in to enroll your face profile, bind your device under <strong>Setup</strong>, and mark attendance during live lectures."
+        }
+
+        val bodyHtml = """
+              <!-- Status Pill -->
+              <div style="margin-bottom:16px;">
+                <span style="display:inline-block;padding:5px 12px;border-radius:999px;background-color:#EEF4FA;border:1px solid #BFDBFE;color:#1B4568;font-size:11px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;">
+                  &#9679;&nbsp;Account Created
+                </span>
+              </div>
+
+              <h1 style="margin:0 0 10px 0;font-size:22px;line-height:1.3;font-weight:800;color:#0F172A;">
+                Welcome to KIET SecureAttend, $safeName!
+              </h1>
+              <p style="margin:0 0 22px 0;font-size:14.5px;line-height:1.6;color:#475569;">
+                Your administrator has created a <strong>$safeRole account</strong> for you on the <strong>KIET SecureAttend</strong> portal. Set your personal password using the button below to activate your login.
+              </p>
+
+              <!-- Account Details Summary -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#F8FAFD;border:1px solid #E6ECF5;border-radius:12px;padding:14px 18px;margin-bottom:22px;">
+                <tr>
+                  <td colspan="2" style="padding-bottom:8px;font-size:10.5px;font-weight:700;color:#1B4568;letter-spacing:0.9px;text-transform:uppercase;">
+                    Your Account Details
+                  </td>
+                </tr>
+                $rowsHtml
+                <tr>
+                  <td style="padding:10px 0 2px 0;font-size:13px;color:#64748B;">Status</td>
+                  <td style="padding:10px 0 2px 0;font-size:13px;color:#10B981;font-weight:700;text-align:right;">&#10003;&nbsp;Ready for setup</td>
+                </tr>
+              </table>
+
+              <!-- Next Steps Box -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#FFF3ED;border-left:4px solid #F36621;border-radius:10px;padding:14px 16px;margin-bottom:26px;">
+                <tr>
+                  <td style="padding-bottom:6px;font-size:11px;font-weight:700;color:#D65214;letter-spacing:0.8px;text-transform:uppercase;">
+                    Getting Started
+                  </td>
+                </tr>
+                <tr>
+                  <td style="font-size:13px;line-height:1.6;color:#0F172A;">
+                    &bull;&nbsp;Click <strong>Set Your Password</strong> below (link expires in <strong>$expiryHours hours</strong>, single-use).<br />
+                    &bull;&nbsp;Choose a strong password with at least <strong>8 characters</strong>.<br />
+                    &bull;&nbsp;$nextStepHint
+                  </td>
+                </tr>
+              </table>
+
+              <!-- CTA Button -->
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto 20px auto;">
+                <tr>
+                  <td align="center" style="border-radius:10px;background-color:#F36621;">
+                    <a href="$safeUrl" target="_blank" rel="noopener noreferrer"
+                       style="display:inline-block;padding:13px 28px;font-size:14px;font-weight:700;color:#FFFFFF;text-decoration:none;border-radius:10px;">
+                      Set Your Password &rarr;
+                    </a>
+                  </td>
+                </tr>
+              </table>
+
+              <p style="margin:0;font-size:12px;line-height:1.5;color:#64748B;text-align:center;">
+                Button not working? Copy and open this link in your browser:<br />
+                <a href="$safeUrl" style="color:#1B4568;text-decoration:underline;word-break:break-all;">$safeUrl</a>
+              </p>
+        """.trimIndent()
+
+        return wrapEmailLayout(
+            title = "Welcome to KIET SecureAttend — Set Your Password",
+            footerNote = "This link is private and single-use. If you need a new link after it expires, use Forgot Password on the login page.",
+            bodyHtml = bodyHtml
+        )
+    }
+
+    internal fun buildAccountInviteText(user: User, rawToken: String): String {
+        val roleLabel = when (user.role) {
+            UserRole.STUDENT -> "Student"
+            UserRole.FACULTY -> "Faculty"
+            UserRole.ADMIN -> "Administrator"
+        }
+        val portalBase = props.email.portalUrl.trim().trimEnd('/')
+        val encodedToken = URLEncoder.encode(rawToken, StandardCharsets.UTF_8)
+        val setPasswordUrl = "$portalBase/reset-password?token=$encodedToken"
+        val expiryHours = props.email.inviteTokenExpiryHours
+        return """
+            Welcome to KIET SecureAttend!
+
+            Hello ${user.fullName},
+
+            Your administrator has created a $roleLabel account for you (${user.email}).
+
+            Set your password using this link (valid for $expiryHours hours, single-use):
+            $setPasswordUrl
+
+            If the link expires, click "Forgot Password?" on the login page to request a new one.
+
+            — KIET SecureAttend Institutional Attendance Portal
+        """.trimIndent()
+    }
+
     internal fun buildAccountApprovedHtml(user: User): String {
         val roleLabel = when (user.role) {
             UserRole.STUDENT -> "Student"
@@ -232,51 +389,13 @@ class EmailService(
         }
         val portalBase = props.email.portalUrl.trim().trimEnd('/')
         val loginUrl = "$portalBase/login"
-        val logoUrl = "$portalBase/icons/Icon-192.png"
 
         val safeName = esc(user.fullName)
         val safeEmail = esc(user.email)
         val safeRole = esc(roleLabel)
         val safeLoginUrl = esc(loginUrl)
-        val safeLogoUrl = esc(logoUrl)
-        val year = Year.now().value
 
-        val detailRows = mutableListOf<Pair<String, String>>()
-        detailRows += "Full Name" to safeName
-        detailRows += "Email Address" to safeEmail
-        user.username?.takeIf { it.isNotBlank() }?.let {
-            detailRows += "Username" to "@${esc(it)}"
-        }
-        detailRows += "Account Role" to safeRole
-        user.branch?.takeIf { it.isNotBlank() }?.let {
-            detailRows += (if (user.role == UserRole.FACULTY) "Department" else "Branch") to esc(it)
-        }
-        if (user.role == UserRole.STUDENT) {
-            user.rollNo?.takeIf { it.isNotBlank() }?.let {
-                detailRows += "University Roll No" to esc(it)
-            }
-            val termParts = listOfNotNull(
-                user.year?.let { "Year $it" },
-                user.semester?.let { "Semester $it" },
-                user.section?.takeIf { it.isNotBlank() }?.let { "Sec ${esc(it)}" }
-            )
-            if (termParts.isNotEmpty()) {
-                detailRows += "Academic Term" to termParts.joinToString(" &bull; ")
-            }
-        } else if (user.role == UserRole.FACULTY) {
-            user.employeeId?.takeIf { it.isNotBlank() }?.let {
-                detailRows += "Employee ID" to esc(it)
-            }
-        }
-
-        val rowsHtml = detailRows.joinToString("\n") { (label, value) ->
-            """
-            <tr>
-              <td style="padding:8px 0;font-size:13px;color:#64748B;width:42%;border-bottom:1px solid #E6ECF5;">$label</td>
-              <td style="padding:8px 0;font-size:13px;color:#0F172A;font-weight:600;border-bottom:1px solid #E6ECF5;text-align:right;">$value</td>
-            </tr>
-            """.trimIndent()
-        }
+        val rowsHtml = renderSummaryRowsHtml(buildAccountSummaryRows(user, safeName, safeEmail, safeRole))
 
         val nextSteps = if (user.role == UserRole.FACULTY) {
             listOf(
@@ -471,6 +590,52 @@ class EmailService(
             — KIET SecureAttend Institutional Attendance Portal
         """.trimIndent()
     }
+
+    private fun buildAccountSummaryRows(
+        user: User,
+        safeName: String,
+        safeEmail: String,
+        safeRole: String
+    ): List<Pair<String, String>> {
+        val detailRows = mutableListOf<Pair<String, String>>()
+        detailRows += "Full Name" to safeName
+        detailRows += "Email Address" to safeEmail
+        user.username?.takeIf { it.isNotBlank() }?.let {
+            detailRows += "Username" to "@${esc(it)}"
+        }
+        detailRows += "Account Role" to safeRole
+        user.branch?.takeIf { it.isNotBlank() }?.let {
+            detailRows += (if (user.role == UserRole.FACULTY) "Department" else "Branch") to esc(it)
+        }
+        if (user.role == UserRole.STUDENT) {
+            user.rollNo?.takeIf { it.isNotBlank() }?.let {
+                detailRows += "University Roll No" to esc(it)
+            }
+            val termParts = listOfNotNull(
+                user.year?.let { "Year $it" },
+                user.semester?.let { "Semester $it" },
+                user.section?.takeIf { it.isNotBlank() }?.let { "Sec ${esc(it)}" }
+            )
+            if (termParts.isNotEmpty()) {
+                detailRows += "Academic Term" to termParts.joinToString(" &bull; ")
+            }
+        } else if (user.role == UserRole.FACULTY) {
+            user.employeeId?.takeIf { it.isNotBlank() }?.let {
+                detailRows += "Employee ID" to esc(it)
+            }
+        }
+        return detailRows
+    }
+
+    private fun renderSummaryRowsHtml(detailRows: List<Pair<String, String>>): String =
+        detailRows.joinToString("\n") { (label, value) ->
+            """
+            <tr>
+              <td style="padding:8px 0;font-size:13px;color:#64748B;width:42%;border-bottom:1px solid #E6ECF5;">$label</td>
+              <td style="padding:8px 0;font-size:13px;color:#0F172A;font-weight:600;border-bottom:1px solid #E6ECF5;text-align:right;">$value</td>
+            </tr>
+            """.trimIndent()
+        }
 
     private fun esc(value: String): String = HtmlUtils.htmlEscape(value)
 }
