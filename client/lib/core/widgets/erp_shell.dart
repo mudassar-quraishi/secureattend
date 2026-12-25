@@ -285,78 +285,86 @@ class ErpShell extends ConsumerWidget {
     await showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-          title: const Text('Change Account Password'),
-          content: Form(
-            key: formKey,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 360),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextFormField(
-                    controller: currentCtrl,
-                    obscureText: true,
-                    decoration: const InputDecoration(labelText: 'Current Password'),
-                    validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+        builder: (ctx, setDialogState) {
+          Future<void> submitPassword() async {
+            if (saving || !formKey.currentState!.validate()) return;
+            setDialogState(() => saving = true);
+            try {
+              await ref.read(apiClientProvider).changePassword(
+                    currentPassword: currentCtrl.text,
+                    newPassword: newCtrl.text,
+                  );
+              if (ctx.mounted) Navigator.pop(ctx);
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Password changed successfully.'),
+                    backgroundColor: AppTheme.successColor,
                   ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: newCtrl,
-                    obscureText: true,
-                    decoration: const InputDecoration(labelText: 'New Password (min 8 chars)'),
-                    validator: (v) => (v == null || v.length < 8) ? 'At least 8 characters' : null,
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: confirmCtrl,
-                    obscureText: true,
-                    decoration: const InputDecoration(labelText: 'Confirm New Password'),
-                    validator: (v) => v != newCtrl.text ? 'Passwords do not match' : null,
-                  ),
-                ],
+                );
+              }
+            } catch (e) {
+              setDialogState(() => saving = false);
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.errorColor),
+                );
+              }
+            }
+          }
+
+          return AlertDialog(
+            insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+            title: const Text('Change Account Password'),
+            content: Form(
+              key: formKey,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextFormField(
+                      controller: currentCtrl,
+                      obscureText: true,
+                      textInputAction: TextInputAction.next,
+                      onFieldSubmitted: (_) => submitPassword(),
+                      decoration: const InputDecoration(labelText: 'Current Password'),
+                      validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: newCtrl,
+                      obscureText: true,
+                      textInputAction: TextInputAction.next,
+                      onFieldSubmitted: (_) => submitPassword(),
+                      decoration: const InputDecoration(labelText: 'New Password (min 8 chars)'),
+                      validator: (v) => (v == null || v.length < 8) ? 'At least 8 characters' : null,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: confirmCtrl,
+                      obscureText: true,
+                      textInputAction: TextInputAction.done,
+                      onFieldSubmitted: (_) => submitPassword(),
+                      decoration: const InputDecoration(labelText: 'Confirm New Password'),
+                      validator: (v) => v != newCtrl.text ? 'Passwords do not match' : null,
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: saving
-                  ? null
-                  : () async {
-                      if (!formKey.currentState!.validate()) return;
-                      setDialogState(() => saving = true);
-                      try {
-                        await ref.read(apiClientProvider).changePassword(
-                              currentPassword: currentCtrl.text,
-                              newPassword: newCtrl.text,
-                            );
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Password changed successfully.'),
-                              backgroundColor: AppTheme.successColor,
-                            ),
-                          );
-                        }
-                      } catch (e) {
-                        setDialogState(() => saving = false);
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.errorColor),
-                          );
-                        }
-                      }
-                    },
-              child: Text(saving ? 'Updating...' : 'Update Password'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: saving ? null : submitPassword,
+                child: Text(saving ? 'Updating...' : 'Update Password'),
+              ),
+            ],
+          );
+        },
       ),
     );
     currentCtrl.dispose();

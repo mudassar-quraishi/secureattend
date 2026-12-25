@@ -382,6 +382,10 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
                             left: TextFormField(
                               controller: _nameController,
                               textCapitalization: TextCapitalization.words,
+                              textInputAction: TextInputAction.next,
+                              onFieldSubmitted: (_) {
+                                if (!_submitting) _submit();
+                              },
                               decoration: InputDecoration(
                                 labelText: 'Full Name *',
                                 hintText: _isStudent ? 'e.g. Aarav Verma' : 'e.g. Prof. Anita Sharma',
@@ -391,6 +395,10 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
                             ),
                             right: TextFormField(
                               controller: _usernameController,
+                              textInputAction: TextInputAction.next,
+                              onFieldSubmitted: (_) {
+                                if (!_submitting) _submit();
+                              },
                               decoration: InputDecoration(
                                 labelText: _isAdmin ? 'Username (optional)' : 'Username *',
                                 hintText: 'letters, numbers, _',
@@ -413,6 +421,10 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
                             left: TextFormField(
                               controller: _emailController,
                               keyboardType: TextInputType.emailAddress,
+                              textInputAction: TextInputAction.next,
+                              onFieldSubmitted: (_) {
+                                if (!_submitting) _submit();
+                              },
                               decoration: InputDecoration(
                                 labelText: (!_isAdmin && allowedEmailDomain.isNotEmpty)
                                     ? 'College Email ($allowedEmailDomain) *'
@@ -441,6 +453,10 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
                                 : TextFormField(
                                     controller: _passwordController,
                                     obscureText: _obscurePassword,
+                                    textInputAction: TextInputAction.done,
+                                    onFieldSubmitted: (_) {
+                                      if (!_submitting) _submit();
+                                    },
                                     decoration: InputDecoration(
                                       labelText: 'Initial Password *',
                                       hintText: 'Minimum 8 characters',
@@ -485,6 +501,10 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
                                 key: const ValueKey('admin_user_roll_no'),
                                 controller: _rollNoController,
                                 keyboardType: TextInputType.number,
+                                textInputAction: TextInputAction.next,
+                                onFieldSubmitted: (_) {
+                                  if (!_submitting) _submit();
+                                },
                                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                                 decoration: const InputDecoration(
                                   labelText: 'University Roll No *',
@@ -502,6 +522,10 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
                                 key: const ValueKey('admin_user_father_name'),
                                 controller: _fatherNameController,
                                 textCapitalization: TextCapitalization.words,
+                                textInputAction: TextInputAction.done,
+                                onFieldSubmitted: (_) {
+                                  if (!_submitting) _submit();
+                                },
                                 decoration: const InputDecoration(
                                   labelText: "Father's Name *",
                                   hintText: "Enter father's full name",
@@ -598,6 +622,10 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
       key: const ValueKey('admin_user_employee_id'),
       controller: _employeeIdController,
       textCapitalization: TextCapitalization.characters,
+      textInputAction: TextInputAction.done,
+      onFieldSubmitted: (_) {
+        if (!_submitting) _submit();
+      },
       decoration: const InputDecoration(
         labelText: 'Employee ID *',
         hintText: 'e.g. EMP-1042 (college-assigned)',
@@ -936,6 +964,10 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
                             flex: 2,
                             child: TextFormField(
                               controller: _codeController,
+                              textInputAction: TextInputAction.next,
+                              onFieldSubmitted: (_) {
+                                if (!_submitting) _submit();
+                              },
                               decoration: const InputDecoration(
                                 labelText: 'Course Code *',
                                 hintText: 'e.g. KCS-602',
@@ -950,6 +982,10 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
                             flex: 3,
                             child: TextFormField(
                               controller: _nameController,
+                              textInputAction: TextInputAction.next,
+                              onFieldSubmitted: (_) {
+                                if (!_submitting) _submit();
+                              },
                               decoration: const InputDecoration(
                                 labelText: 'Course Name *',
                                 hintText: 'e.g. Web Development',
@@ -1052,6 +1088,10 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
                           Expanded(
                             child: TextFormField(
                               controller: _sessionController,
+                              textInputAction: TextInputAction.next,
+                              onFieldSubmitted: (_) {
+                                if (!_submitting) _submit();
+                              },
                               decoration: const InputDecoration(
                                 labelText: 'Academic Session',
                                 hintText: '2024-2025',
@@ -1077,6 +1117,10 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
                             child: TextFormField(
                               controller: _creditsController,
                               keyboardType: TextInputType.number,
+                              textInputAction: TextInputAction.done,
+                              onFieldSubmitted: (_) {
+                                if (!_submitting) _submit();
+                              },
                               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                               decoration: const InputDecoration(
                                 labelText: 'Credits',

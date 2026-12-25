@@ -313,6 +313,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                       left: TextFormField(
                                         controller: _nameController,
                                         textCapitalization: TextCapitalization.words,
+                                        textInputAction: TextInputAction.next,
+                                        onFieldSubmitted: (_) {
+                                          if (!authState.isLoading) _handleRegister();
+                                        },
                                         decoration: const InputDecoration(
                                           labelText: 'Full Name *',
                                           hintText: 'e.g. Aarav Verma',
@@ -322,6 +326,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                       ),
                                       right: TextFormField(
                                         controller: _usernameController,
+                                        textInputAction: TextInputAction.next,
+                                        onFieldSubmitted: (_) {
+                                          if (!authState.isLoading) _handleRegister();
+                                        },
                                         decoration: const InputDecoration(
                                           labelText: 'Username *',
                                           hintText: '3-30 chars (A-Z, 0-9, _)',
@@ -345,6 +353,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                       left: TextFormField(
                                         controller: _emailController,
                                         keyboardType: TextInputType.emailAddress,
+                                        textInputAction: TextInputAction.next,
+                                        onFieldSubmitted: (_) {
+                                          if (!authState.isLoading) _handleRegister();
+                                        },
                                         decoration: InputDecoration(
                                           labelText: allowedEmailDomain.isNotEmpty
                                               ? (isStudent
@@ -372,6 +384,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                       right: TextFormField(
                                         controller: _passwordController,
                                         obscureText: _obscurePassword,
+                                        textInputAction: TextInputAction.next,
+                                        onFieldSubmitted: (_) {
+                                          if (!authState.isLoading) _handleRegister();
+                                        },
                                         decoration: InputDecoration(
                                           labelText: 'Password *',
                                           hintText: 'Minimum 8 characters',
@@ -401,6 +417,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                               key: const ValueKey('register_father_name'),
                                               controller: _fatherNameController,
                                               textCapitalization: TextCapitalization.words,
+                                              textInputAction: TextInputAction.next,
+                                              onFieldSubmitted: (_) {
+                                                if (!authState.isLoading) _handleRegister();
+                                              },
                                               decoration: const InputDecoration(
                                                 labelText: "Father's Name *",
                                                 hintText: "Enter father's name",
@@ -413,6 +433,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                               key: const ValueKey('register_employee_id'),
                                               controller: _employeeIdController,
                                               textCapitalization: TextCapitalization.characters,
+                                              textInputAction: TextInputAction.done,
+                                              onFieldSubmitted: (_) {
+                                                if (!authState.isLoading) _handleRegister();
+                                              },
                                               decoration: const InputDecoration(
                                                 labelText: 'Employee ID *',
                                                 hintText: 'e.g. EMP-1042 (college-assigned)',
@@ -446,6 +470,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                       TextFormField(
                                         controller: _rollNoController,
                                         keyboardType: TextInputType.number,
+                                        textInputAction: TextInputAction.done,
+                                        onFieldSubmitted: (_) {
+                                          if (!authState.isLoading) _handleRegister();
+                                        },
                                         inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                                         decoration: const InputDecoration(
                                           labelText: 'University Roll No *',

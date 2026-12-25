@@ -17,12 +17,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _passwordFocusNode = FocusNode();
   bool _obscurePassword = true;
 
   @override
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
+    _passwordFocusNode.dispose();
     super.dispose();
   }
 
@@ -185,6 +187,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               ],
                               TextFormField(
                                 controller: _emailController,
+                                textInputAction: TextInputAction.next,
+                                onFieldSubmitted: (_) {
+                                  if (_passwordController.text.isNotEmpty) {
+                                    if (!authState.isLoading) _handleLogin();
+                                  } else {
+                                    _passwordFocusNode.requestFocus();
+                                  }
+                                },
                                 style: const TextStyle(
                                     color: AppTheme.textObsidian, fontSize: 14),
                                 decoration: const InputDecoration(
@@ -203,7 +213,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               const SizedBox(height: 16),
                               TextFormField(
                                 controller: _passwordController,
+                                focusNode: _passwordFocusNode,
                                 obscureText: _obscurePassword,
+                                textInputAction: TextInputAction.done,
+                                onFieldSubmitted: (_) {
+                                  if (!authState.isLoading) _handleLogin();
+                                },
                                 style: const TextStyle(
                                     color: AppTheme.textObsidian, fontSize: 14),
                                 decoration: InputDecoration(

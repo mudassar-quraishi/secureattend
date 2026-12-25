@@ -328,6 +328,10 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
             child: TextFormField(
               controller: ctrl,
               obscureText: true,
+              textInputAction: TextInputAction.done,
+              onFieldSubmitted: (_) {
+                if (formKey.currentState!.validate()) Navigator.pop(ctx, true);
+              },
               decoration: const InputDecoration(
                   labelText: 'New Password (min 8 chars)'),
               validator: (v) =>

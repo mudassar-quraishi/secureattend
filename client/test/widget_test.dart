@@ -24,6 +24,34 @@ void main() {
     expect(find.byType(MaterialApp), findsOneWidget);
   });
 
+  testWidgets('LoginScreen submits form when pressing Enter in password field',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: LoginScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final fields = find.byType(TextFormField);
+    expect(fields, findsNWidgets(2));
+
+    // Submitting via Enter on empty fields should trigger validation just like tapping Sign In
+    await tester.enterText(fields.at(0), 'student@kiet.edu');
+    await tester.showKeyboard(fields.at(1));
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+
+    expect(find.text('Password is required'), findsOneWidget);
+  });
+
   testWidgets('ErpResponsiveDataTable fills wide container without trailing gap',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1200, 800);
