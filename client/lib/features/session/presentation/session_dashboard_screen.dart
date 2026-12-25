@@ -12,6 +12,7 @@ import '../../../core/widgets/erp_shell.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../review/presentation/face_comparison_dialog.dart';
 import '../../shared/attendance_matrix_dialog.dart';
+import 'widgets/edit_session_settings_dialog.dart';
 import 'widgets/faculty_students_view.dart';
 import 'widgets/start_session_dialog.dart';
 
@@ -862,8 +863,47 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
               context.go('/faculty/display/${sessions[index]['id']}'),
           onReviewTap: () => context.go('/faculty/review'),
           onRosterTap: () => _showAttendanceRoster(context, sessions[index]),
+          onEditSettingsTap: () => _editSessionSettings(context, sessions[index]),
         ),
       ),
+    );
+  }
+
+  Future<void> _editSessionSettings(
+      BuildContext context, Map<String, dynamic> session) async {
+    final sessionId = session['id'] as String;
+    final courseLabel =
+        '${session['courseCode'] ?? ''} — ${session['courseName'] ?? ''}';
+    final lat = (session['geofenceLat'] as num?)?.toDouble() ?? 0.0;
+    final lon = (session['geofenceLon'] as num?)?.toDouble() ?? 0.0;
+    final radius = (session['geofenceRadiusMeters'] as num?)?.toInt() ?? 100;
+    final rotation = (session['qrRotationSeconds'] as num?)?.toInt() ?? 10;
+
+    await EditSessionSettingsDialog.show(
+      context,
+      sessionId: sessionId,
+      courseLabel: courseLabel,
+      initialLat: lat,
+      initialLon: lon,
+      initialRadiusMeters: radius,
+      initialRotationSeconds: rotation,
+      onSaved: (updated) {
+        if (!mounted) return;
+        setState(() {
+          _sessions = _sessions.map((s) {
+            if (s['id'] != sessionId) return s;
+            return {
+              ...s,
+              'geofenceLat': updated['geofenceLat'] ?? s['geofenceLat'],
+              'geofenceLon': updated['geofenceLon'] ?? s['geofenceLon'],
+              'geofenceRadiusMeters':
+                  updated['geofenceRadiusMeters'] ?? s['geofenceRadiusMeters'],
+              'qrRotationSeconds':
+                  updated['qrRotationSeconds'] ?? s['qrRotationSeconds'],
+            };
+          }).toList();
+        });
+      },
     );
   }
 
@@ -883,6 +923,7 @@ class _SessionCard extends StatelessWidget {
   final VoidCallback onDisplayTap;
   final VoidCallback onReviewTap;
   final VoidCallback onRosterTap;
+  final VoidCallback onEditSettingsTap;
 
   const _SessionCard({
     required this.session,
@@ -890,6 +931,7 @@ class _SessionCard extends StatelessWidget {
     required this.onDisplayTap,
     required this.onReviewTap,
     required this.onRosterTap,
+    required this.onEditSettingsTap,
   });
 
   String _formatDate(String? isoString) {
@@ -980,44 +1022,59 @@ class _SessionCard extends StatelessWidget {
 
             // Actions
             if (isActive)
-              Row(
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
                 children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: 40,
-                      child: ElevatedButton.icon(
-                        icon: const Icon(Icons.qr_code_2_rounded, size: 17),
-                        label: const Text('Display QR'),
-                        onPressed: onDisplayTap,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.kietNavy,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          minimumSize: const Size(0, 40),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10)),
-                        ),
+                  SizedBox(
+                    height: 40,
+                    child: ElevatedButton.icon(
+                      icon: const Icon(Icons.qr_code_2_rounded, size: 17),
+                      label: const Text('Display QR'),
+                      onPressed: onDisplayTap,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.kietNavy,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: SizedBox(
-                      height: 40,
-                      child: OutlinedButton.icon(
-                        icon: const Icon(Icons.groups_outlined, size: 17),
-                        label: const Text('Roster'),
-                        onPressed: onRosterTap,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppTheme.textObsidian,
-                          backgroundColor: Colors.white,
-                          minimumSize: const Size(0, 40),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          side: const BorderSide(color: AppTheme.borderSilver),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10)),
-                        ),
+                  SizedBox(
+                    height: 40,
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.tune_rounded, size: 16),
+                      label: const Text('Edit Settings'),
+                      onPressed: onEditSettingsTap,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.kietNavy,
+                        backgroundColor: Colors.white,
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        side: BorderSide(
+                            color: AppTheme.kietNavy.withValues(alpha: 0.35)),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    height: 40,
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.groups_outlined, size: 17),
+                      label: const Text('Roster'),
+                      onPressed: onRosterTap,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.textObsidian,
+                        backgroundColor: Colors.white,
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        side: const BorderSide(color: AppTheme.borderSilver),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
                       ),
                     ),
                   ),

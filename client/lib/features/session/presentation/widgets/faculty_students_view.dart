@@ -41,6 +41,8 @@ class _FacultyStudentsViewState extends State<FacultyStudentsView> {
   final _searchController = TextEditingController();
   String _searchQuery = '';
   String? _selectedCourseId;
+  int? _yearFilter;
+  int? _semesterFilter;
   String _deviceFilter = 'ALL'; // ALL | BOUND | UNBOUND
 
   @override
@@ -57,6 +59,12 @@ class _FacultyStudentsViewState extends State<FacultyStudentsView> {
           (s['assignedCourses'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
       if (_selectedCourseId != null &&
           !assignedCourses.any((c) => c['courseId'] == _selectedCourseId)) {
+        return false;
+      }
+      if (_yearFilter != null && (s['year'] as num?)?.toInt() != _yearFilter) {
+        return false;
+      }
+      if (_semesterFilter != null && (s['semester'] as num?)?.toInt() != _semesterFilter) {
         return false;
       }
       final bound = s['deviceRegistered'] == true;
@@ -116,6 +124,28 @@ class _FacultyStudentsViewState extends State<FacultyStudentsView> {
               ],
               onChanged: (v) => setState(() => _selectedCourseId = v),
             ),
+            ErpToolbarSelect<int?>(
+              prefix: 'Year',
+              value: _yearFilter,
+              options: const [
+                ErpToolbarOption<int?>(value: null, label: 'All Years'),
+                ErpToolbarOption<int?>(value: 1, label: 'Yr 1'),
+                ErpToolbarOption<int?>(value: 2, label: 'Yr 2'),
+                ErpToolbarOption<int?>(value: 3, label: 'Yr 3'),
+                ErpToolbarOption<int?>(value: 4, label: 'Yr 4'),
+              ],
+              onChanged: (v) => setState(() => _yearFilter = v),
+            ),
+            ErpToolbarSelect<int?>(
+              prefix: 'Sem',
+              value: _semesterFilter,
+              options: [
+                const ErpToolbarOption<int?>(value: null, label: 'All Sems'),
+                for (int s = 1; s <= 8; s++)
+                  ErpToolbarOption<int?>(value: s, label: 'Sem $s'),
+              ],
+              onChanged: (v) => setState(() => _semesterFilter = v),
+            ),
             ErpToolbarSelect<String>(
               prefix: 'Device',
               value: _deviceFilter,
@@ -128,12 +158,18 @@ class _FacultyStudentsViewState extends State<FacultyStudentsView> {
             ),
           ],
           resultCountLabel: '${filtered.length} ${filtered.length == 1 ? 'student' : 'students'}',
-          onClearFilters: (_searchQuery.isNotEmpty || _selectedCourseId != null || _deviceFilter != 'ALL')
+          onClearFilters: (_searchQuery.isNotEmpty ||
+                  _selectedCourseId != null ||
+                  _yearFilter != null ||
+                  _semesterFilter != null ||
+                  _deviceFilter != 'ALL')
               ? () {
                   _searchController.clear();
                   setState(() {
                     _searchQuery = '';
                     _selectedCourseId = null;
+                    _yearFilter = null;
+                    _semesterFilter = null;
                     _deviceFilter = 'ALL';
                   });
                 }
@@ -806,6 +842,7 @@ class _FacultyStudentDetailDialogState extends ConsumerState<FacultyStudentDetai
                           _infoCell('University Roll No', '${d['rollNo'] ?? '—'}'),
                           _infoCell('Username', d['username'] != null ? '@${d['username']}' : '—'),
                           _infoCell('Branch', '${d['branch'] ?? '—'}'),
+                          _infoCell('Year', d['year'] != null ? 'Year ${d['year']}' : '—'),
                           _infoCell('Semester', d['semester'] != null ? 'Semester ${d['semester']}' : '—'),
                           _infoCell('Section', '${d['section'] ?? '—'}'),
                           _infoCell("Father's Name", '${d['fatherName'] ?? '—'}'),

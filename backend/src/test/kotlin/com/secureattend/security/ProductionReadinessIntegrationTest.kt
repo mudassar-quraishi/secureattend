@@ -5,6 +5,10 @@ import com.secureattend.common.entity.Course
 import com.secureattend.common.entity.CourseEnrollment
 import com.secureattend.common.entity.CourseEnrollmentId
 import com.secureattend.common.entity.DeviceRegistration
+import com.secureattend.common.entity.Scan
+import com.secureattend.common.entity.ScanStatus
+import com.secureattend.common.entity.Session
+import com.secureattend.common.entity.SessionStatus
 import com.secureattend.common.entity.User
 import com.secureattend.common.entity.UserRole
 import com.secureattend.common.entity.UserStatus
@@ -12,10 +16,16 @@ import com.secureattend.common.repository.CourseEnrollmentRepository
 import com.secureattend.common.repository.CourseRepository
 import com.secureattend.common.repository.DeviceRegistrationRepository
 import com.secureattend.common.repository.ProfileChangeRequestRepository
+import com.secureattend.common.repository.ScanRepository
+import com.secureattend.common.repository.SessionRepository
 import com.secureattend.common.repository.UserRepository
 import com.secureattend.config.*
+import com.secureattend.session.QrTokenService
+import com.fasterxml.jackson.databind.ObjectMapper
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
@@ -28,6 +38,7 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.delete
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.multipart
+import org.springframework.test.web.servlet.patch
 import org.springframework.test.web.servlet.post
 import org.springframework.test.web.servlet.put
 import java.util.UUID
@@ -73,6 +84,15 @@ class ProductionReadinessIntegrationTest {
 
     @Autowired
     private lateinit var profileChangeRequestRepository: ProfileChangeRequestRepository
+
+    @Autowired
+    private lateinit var sessionRepository: SessionRepository
+
+    @Autowired
+    private lateinit var scanRepository: ScanRepository
+
+    @Autowired
+    private lateinit var qrTokenService: QrTokenService
 
     @Test
     fun `actuator health endpoint is publicly reachable`() {
@@ -199,6 +219,12 @@ class ProductionReadinessIntegrationTest {
         }
 
         mockMvc.get("/api/admin/users?status=ACTIVE&search=admin") {
+            header("Authorization", "Bearer $token")
+        }.andExpect {
+            status { isOk() }
+        }
+
+        mockMvc.get("/api/admin/users?role=STUDENT&year=2&semester=3") {
             header("Authorization", "Bearer $token")
         }.andExpect {
             status { isOk() }
@@ -679,6 +705,728 @@ class ProductionReadinessIntegrationTest {
         }.andExpect {
             status { isOk() }
             content { contentType(MediaType.IMAGE_PNG) }
+        }
+    }
+
+    @Test
+    fun `faculty registration and profile updates use employeeId without fatherName or rollNo`() {
+        val admin = userRepository.save(
+            User(
+                email = "adm_emp_${UUID.randomUUID().toString().take(8)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Admin Emp",
+                role = UserRole.ADMIN,
+                status = UserStatus.ACTIVE
+            )
+        )
+        val adminToken = jwtService.generateAccessToken(admin.id!!, admin.email, admin.role)
+
+        val suffix = UUID.randomUUID().toString().take(6)
+        val empId = "EMP-$suffix"
+        val facEmail = "fac_$suffix@kiet.edu"
+        val facUser = "fac_$suffix"
+
+        // Missing employeeId fails for faculty
+        mockMvc.post("/api/auth/register") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"email":"miss_$facEmail","username":"miss_$facUser","password":"Password123!","fullName":"No Emp Faculty","role":"FACULTY","branch":"MCA"}"""
+        }.andExpect {
+            status { isBadRequest() }
+        }
+
+        // Valid faculty registration succeeds WITHOUT rollNo or fatherName, and ignores stray rollNo/fatherName
+        mockMvc.post("/api/auth/register") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"email":"$facEmail","username":"$facUser","password":"Password123!","fullName":"Saurabh Chaudhary","role":"FACULTY","branch":"MCA","employeeId":"$empId","rollNo":"123456","fatherName":"Should Be Ignored","year":2}"""
+        }.andExpect {
+            status { isCreated() }
+            jsonPath("$.role") { value("FACULTY") }
+            jsonPath("$.employeeId") { value(empId) }
+            jsonPath("$.rollNo") { doesNotExist() }
+            jsonPath("$.fatherName") { doesNotExist() }
+            jsonPath("$.year") { doesNotExist() }
+            jsonPath("$.semester") { doesNotExist() }
+            jsonPath("$.section") { doesNotExist() }
+        }
+
+        // Duplicate employeeId (case-insensitive) is rejected
+        mockMvc.post("/api/auth/register") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"email":"dup_$facEmail","username":"dup_$facUser","password":"Password123!","fullName":"Dup Faculty","role":"FACULTY","branch":"CSE","employeeId":"${empId.lowercase()}"}"""
+        }.andExpect {
+            status { isConflict() }
+        }
+
+        // Student registration still requires fatherName & rollNo and clears stray employeeId
+        val stuEmail = "stu_$suffix@kiet.edu"
+        val stuUser = "stu_$suffix"
+        mockMvc.post("/api/auth/register") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"email":"$stuEmail","username":"$stuUser","password":"Password123!","fullName":"Student Test","role":"STUDENT","branch":"CSE","section":"A","year":3,"semester":6,"rollNo":"2200290100777","employeeId":"EMP-IGNORED"}"""
+        }.andExpect {
+            status { isBadRequest() }
+        }
+
+        // Invalid year rejected for students
+        mockMvc.post("/api/auth/register") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"email":"yr_$stuEmail","username":"yr_$stuUser","password":"Password123!","fullName":"Student Test","role":"STUDENT","branch":"CSE","section":"A","year":5,"semester":6,"rollNo":"2200290100778","fatherName":"Father Name"}"""
+        }.andExpect {
+            status { isBadRequest() }
+        }
+
+        mockMvc.post("/api/auth/register") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"email":"$stuEmail","username":"$stuUser","password":"Password123!","fullName":"Student Test","role":"STUDENT","branch":"CSE","section":"A","year":3,"semester":6,"rollNo":"2200290100777","fatherName":"Father Name","employeeId":"EMP-IGNORED"}"""
+        }.andExpect {
+            status { isCreated() }
+            jsonPath("$.role") { value("STUDENT") }
+            jsonPath("$.rollNo") { value("2200290100777") }
+            jsonPath("$.fatherName") { value("Father Name") }
+            jsonPath("$.year") { value(3) }
+            jsonPath("$.employeeId") { doesNotExist() }
+        }
+
+        // Approve faculty and test Employee ID profile change approval workflow
+        val pendingFac = userRepository.findByEmail(facEmail)!!
+        mockMvc.patch("/api/admin/users/${pendingFac.id}/approve") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.employeeId") { value(empId) }
+        }
+
+        val facToken = jwtService.generateAccessToken(pendingFac.id!!, pendingFac.email, pendingFac.role)
+        val nextEmpId = "EMP-NEW-$suffix"
+
+        mockMvc.put("/api/profile/me") {
+            header("Authorization", "Bearer $facToken")
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"employeeId":"$nextEmpId","fatherName":"Ignored"}"""
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.appliedImmediately") { value(false) }
+            jsonPath("$.pendingRequest.employeeId") { value(nextEmpId) }
+            jsonPath("$.pendingRequest.changes[0].field") { value("employeeId") }
+            jsonPath("$.pendingRequest.changes[0].label") { value("Employee ID") }
+        }
+
+        val changeReq = profileChangeRequestRepository.findFirstByUserIdAndStatusOrderByCreatedAtDesc(
+            pendingFac.id!!,
+            com.secureattend.common.entity.ProfileChangeStatus.PENDING
+        )!!
+
+        mockMvc.post("/api/admin/profile-changes/${changeReq.id}/approve") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.status") { value("APPROVED") }
+        }
+
+        mockMvc.get("/api/admin/users/${pendingFac.id}") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.employeeId") { value(nextEmpId) }
+            jsonPath("$.rollNo") { doesNotExist() }
+            jsonPath("$.fatherName") { doesNotExist() }
+        }
+    }
+
+    @Test
+    fun `unauthenticated or expired JWT returns 401 while wrong role returns 403 on admin course creation`() {
+        val code = "SEC-${UUID.randomUUID().toString().take(4).uppercase()}"
+        val payload = """{"code":"$code","name":"ML","branch":"MCA","year":2,"semester":3,"section":"A"}"""
+
+        // Missing token -> 401 (not 403)
+        mockMvc.post("/api/admin/courses") {
+            contentType = MediaType.APPLICATION_JSON
+            content = payload
+        }.andExpect {
+            status { isUnauthorized() }
+            jsonPath("$.error") { value("UNAUTHORIZED") }
+        }
+
+        // Invalid / expired token -> 401 so client refresh interceptor runs
+        mockMvc.post("/api/admin/courses") {
+            header("Authorization", "Bearer invalid.jwt.token")
+            contentType = MediaType.APPLICATION_JSON
+            content = payload
+        }.andExpect {
+            status { isUnauthorized() }
+            jsonPath("$.error") { value("UNAUTHORIZED") }
+        }
+
+        val faculty = userRepository.save(
+            User(
+                email = "fac_sec_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Faculty User",
+                role = UserRole.FACULTY,
+                status = UserStatus.ACTIVE,
+                branch = "MCA"
+            )
+        )
+        val facToken = jwtService.generateAccessToken(faculty.id!!, faculty.email, faculty.role)
+
+        // Authenticated non-admin -> 403 Forbidden
+        mockMvc.post("/api/admin/courses") {
+            header("Authorization", "Bearer $facToken")
+            contentType = MediaType.APPLICATION_JSON
+            content = payload
+        }.andExpect {
+            status { isForbidden() }
+            jsonPath("$.error") { value("FORBIDDEN") }
+        }
+
+        val admin = userRepository.save(
+            User(
+                email = "adm_sec_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Admin User",
+                role = UserRole.ADMIN,
+                status = UserStatus.ACTIVE
+            )
+        )
+        val adminToken = jwtService.generateAccessToken(admin.id!!, admin.email, admin.role)
+
+        // Authenticated admin -> 201 Created
+        mockMvc.post("/api/admin/courses") {
+            header("Authorization", "Bearer $adminToken")
+            contentType = MediaType.APPLICATION_JSON
+            content = payload
+        }.andExpect {
+            status { isCreated() }
+            jsonPath("$.code") { value(code) }
+            jsonPath("$.section") { value("A") }
+        }
+    }
+
+    @Test
+    fun `course enrollment and bulk enroll only allow students matching branch, year, semester, and section`() {
+        val admin = userRepository.save(
+            User(
+                email = "adm_enr_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Admin Enroll",
+                role = UserRole.ADMIN,
+                status = UserStatus.ACTIVE
+            )
+        )
+        val adminToken = jwtService.generateAccessToken(admin.id!!, admin.email, admin.role)
+
+        val uniqueBranch = "MCA-${UUID.randomUUID().toString().take(4).uppercase()}"
+        val course = courseRepository.save(
+            Course(
+                code = "MCA-${UUID.randomUUID().toString().take(4).uppercase()}",
+                name = "ML Cohort Course",
+                branch = uniqueBranch,
+                year = 2,
+                semester = 3,
+                section = "C",
+                createdBy = admin.id!!
+            )
+        )
+
+        val matchingStudent = userRepository.save(
+            User(
+                email = "match_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Matching Student",
+                role = UserRole.STUDENT,
+                status = UserStatus.ACTIVE,
+                branch = uniqueBranch,
+                year = 2,
+                semester = 3,
+                section = "C"
+            )
+        )
+        val wrongYearStudent = userRepository.save(
+            User(
+                email = "wyear_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Wrong Year Student",
+                role = UserRole.STUDENT,
+                status = UserStatus.ACTIVE,
+                branch = uniqueBranch,
+                year = 1,
+                semester = 3,
+                section = "C"
+            )
+        )
+        val wrongSemStudent = userRepository.save(
+            User(
+                email = "wsem_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Wrong Sem Student",
+                role = UserRole.STUDENT,
+                status = UserStatus.ACTIVE,
+                branch = uniqueBranch,
+                year = 2,
+                semester = 4,
+                section = "C"
+            )
+        )
+        val wrongSectionStudent = userRepository.save(
+            User(
+                email = "wsec_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Wrong Section Student",
+                role = UserRole.STUDENT,
+                status = UserStatus.ACTIVE,
+                branch = uniqueBranch,
+                year = 2,
+                semester = 3,
+                section = "D"
+            )
+        )
+
+        // Preview only counts the student matching branch + year + semester + section
+        mockMvc.get("/api/admin/courses/${course.id}/enroll-preview") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.totalBranchStudents") { value(1) }
+            jsonPath("$.newToEnrollCount") { value(1) }
+            jsonPath("$.year") { value(2) }
+            jsonPath("$.semester") { value(3) }
+            jsonPath("$.section") { value("C") }
+        }
+
+        // Manual enroll rejects wrong year, wrong semester, and wrong section
+        mockMvc.post("/api/admin/courses/${course.id}/enroll") {
+            header("Authorization", "Bearer $adminToken")
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"studentIds":["${wrongYearStudent.id}"]}"""
+        }.andExpect {
+            status { isBadRequest() }
+        }
+
+        mockMvc.post("/api/admin/courses/${course.id}/enroll") {
+            header("Authorization", "Bearer $adminToken")
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"studentIds":["${wrongSemStudent.id}"]}"""
+        }.andExpect {
+            status { isBadRequest() }
+        }
+
+        mockMvc.post("/api/admin/courses/${course.id}/enroll") {
+            header("Authorization", "Bearer $adminToken")
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"studentIds":["${wrongSectionStudent.id}"]}"""
+        }.andExpect {
+            status { isBadRequest() }
+        }
+
+        // Bulk enroll only enrolls the matching student
+        mockMvc.post("/api/admin/courses/${course.id}/enroll-branch") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.enrolledCount") { value(1) }
+            jsonPath("$.totalBranchStudents") { value(1) }
+        }
+
+        mockMvc.get("/api/admin/courses/${course.id}/students") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.length()") { value(1) }
+            jsonPath("$[0].id") { value(matchingStudent.id.toString()) }
+        }
+    }
+
+    @Test
+    fun `course enrolledCount excludes orphaned enrollments and non-student users and matches students list`() {
+        val admin = userRepository.save(
+            User(
+                email = "adm_cnt_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Admin Count",
+                role = UserRole.ADMIN,
+                status = UserStatus.ACTIVE
+            )
+        )
+        val faculty = userRepository.save(
+            User(
+                email = "fac_cnt_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Faculty NonStudent",
+                role = UserRole.FACULTY,
+                status = UserStatus.ACTIVE,
+                branch = "MCA"
+            )
+        )
+        val student = userRepository.save(
+            User(
+                email = "stu_cnt_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Real Student",
+                role = UserRole.STUDENT,
+                status = UserStatus.ACTIVE,
+                branch = "MCA",
+                year = 2,
+                semester = 3,
+                section = "C"
+            )
+        )
+        val courseCode = "CNT-${UUID.randomUUID().toString().take(4).uppercase()}"
+        val course = courseRepository.save(
+            Course(
+                code = courseCode,
+                name = "Count Integrity ML",
+                branch = "MCA",
+                year = 2,
+                semester = 3,
+                section = "C",
+                facultyId = faculty.id,
+                createdBy = admin.id!!
+            )
+        )
+
+        // Valid student enrollment + non-student (faculty) row + orphaned deleted-user UUID row
+        courseEnrollmentRepository.save(
+            CourseEnrollment(id = CourseEnrollmentId(studentId = student.id!!, courseId = course.id!!))
+        )
+        courseEnrollmentRepository.save(
+            CourseEnrollment(id = CourseEnrollmentId(studentId = faculty.id!!, courseId = course.id!!))
+        )
+        courseEnrollmentRepository.save(
+            CourseEnrollment(id = CourseEnrollmentId(studentId = UUID.randomUUID(), courseId = course.id!!))
+        )
+
+        val adminToken = jwtService.generateAccessToken(admin.id!!, admin.email, admin.role)
+
+        mockMvc.get("/api/admin/courses?search=$courseCode") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.content[0].id") { value(course.id.toString()) }
+            jsonPath("$.content[0].enrolledCount") { value(1) }
+        }
+
+        mockMvc.get("/api/admin/courses/${course.id}/students") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.length()") { value(1) }
+            jsonPath("$[0].id") { value(student.id.toString()) }
+        }
+    }
+
+    @Test
+    fun `rejectUser cleans up course_enrollments rows before deleting user`() {
+        val admin = userRepository.save(
+            User(
+                email = "adm_rej_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Admin Reject",
+                role = UserRole.ADMIN,
+                status = UserStatus.ACTIVE
+            )
+        )
+        val pendingStudent = userRepository.save(
+            User(
+                email = "pend_rej_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Pending Student",
+                role = UserRole.STUDENT,
+                status = UserStatus.PENDING
+            )
+        )
+        val course = courseRepository.save(
+            Course(
+                code = "REJ-${UUID.randomUUID().toString().take(4).uppercase()}",
+                name = "Reject Cleanup Course",
+                branch = "MCA",
+                year = 2,
+                semester = 3,
+                section = "C",
+                createdBy = admin.id!!
+            )
+        )
+        courseEnrollmentRepository.save(
+            CourseEnrollment(id = CourseEnrollmentId(studentId = pendingStudent.id!!, courseId = course.id!!))
+        )
+
+        val adminToken = jwtService.generateAccessToken(admin.id!!, admin.email, admin.role)
+        mockMvc.delete("/api/admin/users/${pendingStudent.id}/reject") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isNoContent() }
+        }
+
+        assertEquals(0, courseEnrollmentRepository.findByIdStudentId(pendingStudent.id!!).size)
+        assertEquals(0L, courseEnrollmentRepository.countEnrolledStudentsByCourseId(course.id!!))
+    }
+
+    @Test
+    fun `session qr-token endpoint returns rotating QR ID resolving to the same signed JWT`() {
+        val admin = userRepository.save(
+            User(
+                email = "adm_qr_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Admin QR",
+                role = UserRole.ADMIN,
+                status = UserStatus.ACTIVE
+            )
+        )
+        val faculty = userRepository.save(
+            User(
+                email = "fac_qr_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Faculty QR",
+                role = UserRole.FACULTY,
+                status = UserStatus.ACTIVE,
+                branch = "MCA"
+            )
+        )
+        val course = courseRepository.save(
+            Course(
+                code = "QR-${UUID.randomUUID().toString().take(4).uppercase()}",
+                name = "QR ID Test Course",
+                branch = "MCA",
+                year = 2,
+                semester = 3,
+                section = "C",
+                facultyId = faculty.id,
+                createdBy = admin.id!!
+            )
+        )
+        val session = sessionRepository.save(
+            Session(
+                courseId = course.id!!,
+                facultyId = faculty.id!!,
+                geofenceLat = 28.7520,
+                geofenceLon = 77.4987,
+                geofenceRadiusMeters = 100,
+                qrRotationSeconds = 15,
+                status = SessionStatus.ACTIVE
+            )
+        )
+        qrTokenService.startRotation(session)
+        try {
+            val facultyToken = jwtService.generateAccessToken(faculty.id!!, faculty.email, faculty.role)
+            val body = mockMvc.get("/api/sessions/${session.id}/qr-token") {
+                header("Authorization", "Bearer $facultyToken")
+            }.andExpect {
+                status { isOk() }
+                jsonPath("$.token") { isString() }
+                jsonPath("$.qrId") { isString() }
+            }.andReturn().response.contentAsString
+
+            val node = ObjectMapper().readTree(body)
+            val token = node.get("token").asText()
+            val qrId = node.get("qrId").asText()
+            assertTrue(Regex("^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$").matches(qrId))
+            assertEquals(session.id!! to token, qrTokenService.resolveQrToken(qrId))
+        } finally {
+            qrTokenService.stopRotation(session.id!!)
+        }
+    }
+
+    @Test
+    fun `faculty can edit active session settings and student check-location reflects changes immediately without disrupting marked attendance`() {
+        val admin = userRepository.save(
+            User(
+                email = "adm_set_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Admin Settings",
+                role = UserRole.ADMIN,
+                status = UserStatus.ACTIVE
+            )
+        )
+        val faculty = userRepository.save(
+            User(
+                email = "fac_set_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Faculty Owner",
+                role = UserRole.FACULTY,
+                status = UserStatus.ACTIVE,
+                branch = "MCA"
+            )
+        )
+        val otherFaculty = userRepository.save(
+            User(
+                email = "ofac_set_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Other Faculty",
+                role = UserRole.FACULTY,
+                status = UserStatus.ACTIVE,
+                branch = "MCA"
+            )
+        )
+        val enrolledStudent = userRepository.save(
+            User(
+                email = "estu_set_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Enrolled Student",
+                role = UserRole.STUDENT,
+                status = UserStatus.ACTIVE,
+                branch = "MCA",
+                year = 2,
+                semester = 3,
+                section = "C"
+            )
+        )
+        val unenrolledStudent = userRepository.save(
+            User(
+                email = "ustu_set_${UUID.randomUUID().toString().take(6)}@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Unenrolled Student",
+                role = UserRole.STUDENT,
+                status = UserStatus.ACTIVE,
+                branch = "CSE"
+            )
+        )
+        val course = courseRepository.save(
+            Course(
+                code = "SET-${UUID.randomUUID().toString().take(4).uppercase()}",
+                name = "Live Settings Course",
+                branch = "MCA",
+                year = 2,
+                semester = 3,
+                section = "C",
+                facultyId = faculty.id,
+                createdBy = admin.id!!
+            )
+        )
+        courseEnrollmentRepository.save(
+            CourseEnrollment(id = CourseEnrollmentId(studentId = enrolledStudent.id!!, courseId = course.id!!))
+        )
+
+        val session = sessionRepository.save(
+            Session(
+                courseId = course.id!!,
+                facultyId = faculty.id!!,
+                geofenceLat = 28.7520,
+                geofenceLon = 77.4987,
+                geofenceRadiusMeters = 200,
+                qrRotationSeconds = 10,
+                status = SessionStatus.ACTIVE
+            )
+        )
+        // Pre-existing marked attendance record must stay intact after settings update
+        val existingScan = scanRepository.save(
+            Scan(
+                sessionId = session.id!!,
+                studentId = enrolledStudent.id!!,
+                finalStatus = ScanStatus.PRESENT,
+                deviceFingerprint = "fp-already-marked",
+                locationLat = 28.7520,
+                locationLon = 77.4987
+            )
+        )
+
+        val facultyToken = jwtService.generateAccessToken(faculty.id!!, faculty.email, faculty.role)
+        val otherFacultyToken = jwtService.generateAccessToken(otherFaculty.id!!, otherFaculty.email, otherFaculty.role)
+        val studentToken = jwtService.generateAccessToken(enrolledStudent.id!!, enrolledStudent.email, enrolledStudent.role)
+        val unenrolledToken = jwtService.generateAccessToken(unenrolledStudent.id!!, unenrolledStudent.email, unenrolledStudent.role)
+
+        qrTokenService.startRotation(session)
+        try {
+            // Unassigned faculty cannot edit settings
+            mockMvc.patch("/api/sessions/${session.id}/settings") {
+                header("Authorization", "Bearer $otherFacultyToken")
+                contentType = MediaType.APPLICATION_JSON
+                content = """{"qrRotationSeconds":25,"geofenceRadiusMeters":50}"""
+            }.andExpect {
+                status { isForbidden() }
+            }
+
+            // Invalid coordinates and bounds are rejected
+            mockMvc.patch("/api/sessions/${session.id}/settings") {
+                header("Authorization", "Bearer $facultyToken")
+                contentType = MediaType.APPLICATION_JSON
+                content = """{"geofenceLat":120.0}"""
+            }.andExpect {
+                status { isBadRequest() }
+            }
+
+            mockMvc.patch("/api/sessions/${session.id}/settings") {
+                header("Authorization", "Bearer $facultyToken")
+                contentType = MediaType.APPLICATION_JSON
+                content = """{"qrRotationSeconds":2,"geofenceRadiusMeters":5}"""
+            }.andExpect {
+                status { isBadRequest() }
+            }
+
+            // Student dashboard exposes geofenceRadiusMeters & qrRotationSeconds without leaking classroom coordinates
+            mockMvc.get("/api/scan/my-dashboard") {
+                header("Authorization", "Bearer $studentToken")
+            }.andExpect {
+                status { isOk() }
+                jsonPath("$.activeSessions[0].geofenceRadiusMeters") { value(200) }
+                jsonPath("$.activeSessions[0].qrRotationSeconds") { value(10) }
+                jsonPath("$.activeSessions[0].geofenceLat") { doesNotExist() }
+                jsonPath("$.activeSessions[0].geofenceLon") { doesNotExist() }
+            }
+
+            // Unenrolled student cannot check geofence for this session
+            mockMvc.post("/api/scan/check-location") {
+                header("Authorization", "Bearer $unenrolledToken")
+                contentType = MediaType.APPLICATION_JSON
+                content = """{"sessionId":"${session.id}","latitude":28.7520,"longitude":77.4987}"""
+            }.andExpect {
+                status { isForbidden() }
+            }
+
+            // Point ~111m north of center is initially INSIDE 200m radius
+            mockMvc.post("/api/scan/check-location") {
+                header("Authorization", "Bearer $studentToken")
+                contentType = MediaType.APPLICATION_JSON
+                content = """{"sessionId":"${session.id}","latitude":28.7530,"longitude":77.4987}"""
+            }.andExpect {
+                status { isOk() }
+                jsonPath("$.withinGeofence") { value(true) }
+                jsonPath("$.radiusMeters") { value(200) }
+            }
+
+            // Owner faculty shrinks geofence radius to 50m and changes QR rotation to 25s
+            mockMvc.patch("/api/sessions/${session.id}/settings") {
+                header("Authorization", "Bearer $facultyToken")
+                contentType = MediaType.APPLICATION_JSON
+                content = """{"geofenceLat":28.7520,"geofenceLon":77.4987,"geofenceRadiusMeters":50,"qrRotationSeconds":25}"""
+            }.andExpect {
+                status { isOk() }
+                jsonPath("$.geofenceRadiusMeters") { value(50) }
+                jsonPath("$.qrRotationSeconds") { value(25) }
+                jsonPath("$.attendanceSummary.present") { value(1) }
+            }
+
+            // List sessions includes updated settings
+            mockMvc.get("/api/sessions?status=ACTIVE") {
+                header("Authorization", "Bearer $facultyToken")
+            }.andExpect {
+                status { isOk() }
+                jsonPath("$.content[?(@.id=='${session.id}')].geofenceRadiusMeters") { value(50) }
+                jsonPath("$.content[?(@.id=='${session.id}')].qrRotationSeconds") { value(25) }
+            }
+
+            // QR token endpoint immediately reflects new rotationSeconds
+            mockMvc.get("/api/sessions/${session.id}/qr-token") {
+                header("Authorization", "Bearer $facultyToken")
+            }.andExpect {
+                status { isOk() }
+                jsonPath("$.rotationSeconds") { value(25) }
+            }
+
+            // Same ~111m point is now OUTSIDE the updated 50m radius immediately
+            mockMvc.post("/api/scan/check-location") {
+                header("Authorization", "Bearer $studentToken")
+                contentType = MediaType.APPLICATION_JSON
+                content = """{"sessionId":"${session.id}","latitude":28.7530,"longitude":77.4987}"""
+            }.andExpect {
+                status { isOk() }
+                jsonPath("$.withinGeofence") { value(false) }
+                jsonPath("$.radiusMeters") { value(50) }
+            }
+
+            // Previously marked scan remains intact and PRESENT
+            val persistedScan = scanRepository.findById(existingScan.id!!).orElseThrow()
+            assertEquals(ScanStatus.PRESENT, persistedScan.finalStatus)
+        } finally {
+            qrTokenService.stopRotation(session.id!!)
         }
     }
 }

@@ -26,6 +26,9 @@ data class Course(
     @Column(nullable = true)
     var semester: Int? = null,
 
+    @Column(nullable = true, length = 20)
+    var section: String? = null,
+
     @Column(name = "faculty_id", nullable = true)
     var facultyId: UUID? = null,
 

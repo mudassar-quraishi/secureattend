@@ -193,6 +193,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
     String? section,
     String? rollNo,
     String? fatherName,
+    String? employeeId,
+    int? year,
     int? semester,
   }) async {
     state = state.copyWith(isLoading: true, error: null);
@@ -207,6 +209,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
         section: section,
         rollNo: rollNo,
         fatherName: fatherName,
+        employeeId: employeeId,
+        year: year,
         semester: semester,
       );
       state = state.copyWith(isLoading: false);

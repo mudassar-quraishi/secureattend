@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/erp_shell.dart';
@@ -270,12 +271,19 @@ class _PendingApprovalsSnapshotCard extends StatelessWidget {
                         ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('${u['fullName']} • ${u['role']}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                              Text('${u['email']}', overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppTheme.textMuted, fontSize: 11.5)),
-                            ],
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: _ClickableUserNameRole(
+                              fullName: '${u['fullName'] ?? ''}',
+                              role: '${u['role'] ?? ''}',
+                              compact: true,
+                              onTap: () => UserRegistrationDetailDialog.show(
+                                context,
+                                user: u,
+                                onApprove: () => onApproveUser(u),
+                                onReject: () => onRejectUser(u),
+                              ),
+                            ),
                           ),
                         ),
                         IconButton(
@@ -765,7 +773,29 @@ class AdminCoursesView extends StatelessWidget {
                                     ],
                                   ),
                                 ),
-                                DataCell(Text('${c['branch'] ?? '—'}${c['semester'] != null ? ' • Sem ${c['semester']}' : ''}')),
+                                DataCell(
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Text(
+                                        '${c['branch'] ?? '—'}${c['section'] != null && '${c['section']}'.isNotEmpty ? ' • Sec ${c['section']}' : ''}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontWeight: FontWeight.w600),
+                                      ),
+                                      Text(
+                                        [
+                                          if (c['year'] != null) 'Yr ${c['year']}',
+                                          if (c['semester'] != null) 'Sem ${c['semester']}',
+                                        ].join(' • '),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                                 DataCell(
                                   Text(
                                     (facName != null && facName.isNotEmpty) ? facName : 'Unassigned',
@@ -857,10 +887,14 @@ class AdminDirectoryView extends StatelessWidget {
   final TextEditingController searchController;
   final String searchQuery;
   final String? branchFilter;
+  final int? yearFilter;
+  final int? semesterFilter;
   final String statusFilter;
   final List<String> branches;
   final ValueChanged<String> onSearchChanged;
   final ValueChanged<String?> onBranchChanged;
+  final ValueChanged<int?>? onYearChanged;
+  final ValueChanged<int?>? onSemesterChanged;
   final ValueChanged<String> onStatusChanged;
   final VoidCallback onRefresh;
   final VoidCallback onDownloadTemplate;
@@ -883,10 +917,14 @@ class AdminDirectoryView extends StatelessWidget {
     required this.searchController,
     required this.searchQuery,
     required this.branchFilter,
+    this.yearFilter,
+    this.semesterFilter,
     required this.statusFilter,
     required this.branches,
     required this.onSearchChanged,
     required this.onBranchChanged,
+    this.onYearChanged,
+    this.onSemesterChanged,
     required this.onStatusChanged,
     required this.onRefresh,
     required this.onDownloadTemplate,
@@ -911,12 +949,19 @@ class AdminDirectoryView extends StatelessWidget {
       if (status == 'PENDING') return false;
       if (statusFilter != 'ALL' && status != statusFilter) return false;
       if (branchFilter != null && u['branch'] != branchFilter) return false;
+      if (_isStudent && yearFilter != null && (u['year'] as num?)?.toInt() != yearFilter) {
+        return false;
+      }
+      if (_isStudent && semesterFilter != null && (u['semester'] as num?)?.toInt() != semesterFilter) {
+        return false;
+      }
       if (q.isEmpty) return true;
       final name = (u['fullName'] as String? ?? '').toLowerCase();
       final email = (u['email'] as String? ?? '').toLowerCase();
       final username = (u['username'] as String? ?? '').toLowerCase();
       final rollNo = (u['rollNo'] as String? ?? '').toLowerCase();
-      return name.contains(q) || email.contains(q) || username.contains(q) || rollNo.contains(q);
+      final employeeId = (u['employeeId'] as String? ?? '').toLowerCase();
+      return name.contains(q) || email.contains(q) || username.contains(q) || rollNo.contains(q) || employeeId.contains(q);
     }).toList();
 
     final titleLabel = _isStudent ? 'Students' : 'Faculty';
@@ -929,7 +974,7 @@ class AdminDirectoryView extends StatelessWidget {
           searchField: ErpToolbarSearch(
             controller: searchController,
             value: searchQuery,
-            hintText: _isStudent ? 'Search name, email, roll no...' : 'Search faculty name, email...',
+            hintText: _isStudent ? 'Search name, email, roll no...' : 'Search name, email, employee ID...',
             onChanged: onSearchChanged,
           ),
           filters: [
@@ -945,6 +990,30 @@ class AdminDirectoryView extends StatelessWidget {
               ],
               onChanged: onBranchChanged,
             ),
+            if (_isStudent && onYearChanged != null)
+              ErpToolbarSelect<int?>(
+                prefix: 'Year',
+                value: yearFilter,
+                options: const [
+                  ErpToolbarOption<int?>(value: null, label: 'All Years'),
+                  ErpToolbarOption<int?>(value: 1, label: 'Yr 1'),
+                  ErpToolbarOption<int?>(value: 2, label: 'Yr 2'),
+                  ErpToolbarOption<int?>(value: 3, label: 'Yr 3'),
+                  ErpToolbarOption<int?>(value: 4, label: 'Yr 4'),
+                ],
+                onChanged: onYearChanged!,
+              ),
+            if (_isStudent && onSemesterChanged != null)
+              ErpToolbarSelect<int?>(
+                prefix: 'Sem',
+                value: semesterFilter,
+                options: [
+                  const ErpToolbarOption<int?>(value: null, label: 'All Sems'),
+                  for (int s = 1; s <= 8; s++)
+                    ErpToolbarOption<int?>(value: s, label: 'Sem $s'),
+                ],
+                onChanged: onSemesterChanged!,
+              ),
             ErpToolbarSelect<String>(
               prefix: 'Status',
               value: statusFilter,
@@ -957,11 +1026,18 @@ class AdminDirectoryView extends StatelessWidget {
             ),
           ],
           resultCountLabel: '${filtered.length} ${_isStudent ? (filtered.length == 1 ? 'student' : 'students') : 'faculty'}',
-          onClearFilters: (searchQuery.isNotEmpty || branchFilter != null || statusFilter != 'ALL')
+          onClearFilters: (searchQuery.isNotEmpty ||
+                  branchFilter != null ||
+                  (_isStudent && (yearFilter != null || semesterFilter != null)) ||
+                  statusFilter != 'ALL')
               ? () {
                   searchController.clear();
                   onSearchChanged('');
                   onBranchChanged(null);
+                  if (_isStudent) {
+                    onYearChanged?.call(null);
+                    onSemesterChanged?.call(null);
+                  }
                   onStatusChanged('ALL');
                 }
               : null,
@@ -1004,19 +1080,18 @@ class AdminDirectoryView extends StatelessWidget {
                       child: Center(child: Text('No $titleLabel match the current filter.', style: const TextStyle(color: AppTheme.textMuted))),
                     )
                   : ErpResponsiveDataTable(
-                      minWidth: _isStudent ? 820 : 680,
-                      columnSpacing: _isStudent ? 14 : 24,
-                      horizontalMargin: _isStudent ? 16 : 24,
+                      minWidth: _isStudent ? 820 : 720,
+                      columnSpacing: _isStudent ? 10 : 12,
+                      horizontalMargin: 12,
                       columns: [
-                            if (_isStudent)
-                              const DataColumn(label: Text('Roll No', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5))),
+                            DataColumn(label: Text(_isStudent ? 'Roll No' : 'Employee ID', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5))),
                             DataColumn(label: Text(_isStudent ? 'Student' : 'Faculty Member', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5))),
-                            const DataColumn(label: Text('Branch / Info', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5))),
+                            DataColumn(label: Text(_isStudent ? 'Branch / Info' : 'Department', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5))),
                             if (_isStudent) ...[
                               const DataColumn(label: Text('Face ID', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5))),
                               const DataColumn(label: Text('Bound Device', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5))),
                             ] else
-                              const DataColumn(label: Text('Assigned Courses', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5))),
+                              const DataColumn(label: Text('Courses', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5))),
                             const DataColumn(label: Text('Account', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5))),
                             const DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5))),
                           ],
@@ -1033,10 +1108,20 @@ class AdminDirectoryView extends StatelessWidget {
                             return DataRow(
                               onSelectChanged: (_isStudent && onInspectStudent != null)
                                   ? (_) => onInspectStudent!(u)
-                                  : null,
+                                  : (!_isStudent
+                                      ? (_) => UserRegistrationDetailDialog.show(
+                                            context,
+                                            user: u,
+                                            assignedCoursesCount: assignedCount,
+                                          )
+                                      : null),
                               cells: [
-                                if (_isStudent)
-                                  DataCell(Text('${u['rollNo'] ?? '—'}', style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w600))),
+                                DataCell(
+                                  Text(
+                                    _isStudent ? '${u['rollNo'] ?? '—'}' : '${u['employeeId'] ?? '—'}',
+                                    style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w600),
+                                  ),
+                                ),
                                 DataCell(
                                   Row(
                                     mainAxisSize: MainAxisSize.min,
@@ -1052,7 +1137,7 @@ class AdminDirectoryView extends StatelessWidget {
                                       ),
                                       const SizedBox(width: 10),
                                       ConstrainedBox(
-                                        constraints: BoxConstraints(maxWidth: _isStudent ? 230 : 280),
+                                        constraints: BoxConstraints(maxWidth: _isStudent ? 230 : 190),
                                         child: Column(
                                           crossAxisAlignment: CrossAxisAlignment.start,
                                           mainAxisAlignment: MainAxisAlignment.center,
@@ -1071,11 +1156,30 @@ class AdminDirectoryView extends StatelessWidget {
                                   ),
                                 ),
                                 DataCell(
-                                  Text(
-                                    _isStudent
-                                        ? '${u['branch'] ?? '—'}${u['semester'] != null ? ' • Sem ${u['semester']}' : ''}${u['section'] != null ? ' (${u['section']})' : ''}'
-                                        : '${u['branch'] ?? 'Unassigned'}',
-                                  ),
+                                  _isStudent
+                                      ? Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            Text(
+                                              '${u['branch'] ?? '—'}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontWeight: FontWeight.w600),
+                                            ),
+                                            Text(
+                                              [
+                                                if (u['year'] != null) 'Yr ${u['year']}',
+                                                if (u['semester'] != null) 'Sem ${u['semester']}',
+                                                if (u['section'] != null) 'Sec ${u['section']}',
+                                              ].join(' • '),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                                            ),
+                                          ],
+                                        )
+                                      : Text('${u['branch'] ?? 'Unassigned'}'),
                                 ),
                                 if (_isStudent) ...[
                                   DataCell(
@@ -1124,12 +1228,30 @@ class AdminDirectoryView extends StatelessWidget {
                                         constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                         onSelected: (action) {
+                                          if (action == 'view_details') {
+                                            UserRegistrationDetailDialog.show(
+                                              context,
+                                              user: u,
+                                              assignedCoursesCount: assignedCount,
+                                            );
+                                          }
                                           if (action == 'reset_pw') onResetPassword(u);
                                           if (action == 'reset_dev') onResetDevice(u);
                                           if (action == 'toggle') onToggleStatus(u);
                                           if (action == 'delete') onDelete(u);
                                         },
                                         itemBuilder: (_) => [
+                                          if (!_isStudent)
+                                            const PopupMenuItem(
+                                              value: 'view_details',
+                                              child: Row(
+                                                children: [
+                                                  Icon(Icons.badge_outlined, size: 17, color: AppTheme.kietNavy),
+                                                  SizedBox(width: 10),
+                                                  Text('View Details', style: TextStyle(fontSize: 13)),
+                                                ],
+                                              ),
+                                            ),
                                           if (_isStudent && deviceOk)
                                             const PopupMenuItem(
                                               value: 'reset_dev',
@@ -1253,25 +1375,60 @@ class AdminApprovalsView extends StatelessWidget {
                   child: Center(child: Text('No accounts awaiting approval.', style: TextStyle(color: AppTheme.textMuted))),
                 )
               else
-                ...pendingUsers.map((u) => ListTile(
-                      title: Text('${u['fullName']} • ${u['role']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                      subtitle: Text('${u['email']} • Branch: ${u['branch'] ?? '—'} • Roll: ${u['rollNo'] ?? '—'}'),
-                      trailing: Wrap(
-                        spacing: 8,
-                        children: [
-                          ElevatedButton.icon(
-                            onPressed: () => onApprove(u),
-                            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.successColor),
-                            icon: const Icon(Icons.check, size: 16),
-                            label: const Text('Approve'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () => onReject(u),
-                            style: OutlinedButton.styleFrom(foregroundColor: AppTheme.errorColor),
-                            icon: const Icon(Icons.close, size: 16),
-                            label: const Text('Reject'),
-                          ),
-                        ],
+                ...pendingUsers.map((u) => Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                      decoration: const BoxDecoration(
+                        border: Border(bottom: BorderSide(color: AppTheme.borderSilver, width: 0.6)),
+                      ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final inline = constraints.maxWidth >= 520;
+                          final identity = _ClickableUserNameRole(
+                            fullName: '${u['fullName'] ?? ''}',
+                            role: '${u['role'] ?? ''}',
+                            onTap: () => UserRegistrationDetailDialog.show(
+                              context,
+                              user: u,
+                              onApprove: () => onApprove(u),
+                              onReject: () => onReject(u),
+                            ),
+                          );
+                          final actions = Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ElevatedButton.icon(
+                                onPressed: () => onApprove(u),
+                                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.successColor),
+                                icon: const Icon(Icons.check, size: 16),
+                                label: const Text('Approve'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () => onReject(u),
+                                style: OutlinedButton.styleFrom(foregroundColor: AppTheme.errorColor),
+                                icon: const Icon(Icons.close, size: 16),
+                                label: const Text('Reject'),
+                              ),
+                            ],
+                          );
+                          if (inline) {
+                            return Row(
+                              children: [
+                                Expanded(child: Align(alignment: Alignment.centerLeft, child: identity)),
+                                const SizedBox(width: 12),
+                                actions,
+                              ],
+                            );
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              identity,
+                              const SizedBox(height: 10),
+                              actions,
+                            ],
+                          );
+                        },
                       ),
                     )),
             ],
@@ -1535,6 +1692,436 @@ class AdminShortagesView extends StatelessWidget {
                 ),
         ),
       ],
+    );
+  }
+}
+
+/// Interactive Name + Role display used in the Admin Approval Panel main list.
+/// Displays ONLY the user's name and role; clicking opens [UserRegistrationDetailDialog].
+class _ClickableUserNameRole extends StatefulWidget {
+  final String fullName;
+  final String role;
+  final VoidCallback onTap;
+  final bool compact;
+
+  const _ClickableUserNameRole({
+    required this.fullName,
+    required this.role,
+    required this.onTap,
+    this.compact = false,
+  });
+
+  @override
+  State<_ClickableUserNameRole> createState() => _ClickableUserNameRoleState();
+}
+
+class _ClickableUserNameRoleState extends State<_ClickableUserNameRole> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final normalizedRole = widget.role.toUpperCase();
+    final roleColor = switch (normalizedRole) {
+      'FACULTY' => AppTheme.successColor,
+      'ADMIN' => AppTheme.kietOrange,
+      _ => AppTheme.kietNavy,
+    };
+
+    return Tooltip(
+      message: 'View registration details',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  widget.fullName,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: widget.compact ? 13 : 14.5,
+                    color: _hovered ? AppTheme.kietNavy : AppTheme.textObsidian,
+                    decoration: _hovered ? TextDecoration.underline : TextDecoration.none,
+                    decorationColor: AppTheme.kietNavy,
+                  ),
+                ),
+                ErpStatusPill(
+                  text: normalizedRole,
+                  color: roleColor,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Role-adaptive pop-up modal displaying complete registration/profile details.
+/// - Faculty: highlights college-assigned Employee ID on its own; omits Roll Number and Father's Name.
+/// - Student: shows University Roll No, Father's Name, Branch, Semester, and Section; omits Employee ID.
+class UserRegistrationDetailDialog extends StatelessWidget {
+  final Map<String, dynamic> user;
+  final VoidCallback? onApprove;
+  final VoidCallback? onReject;
+  final int? assignedCoursesCount;
+
+  const UserRegistrationDetailDialog({
+    super.key,
+    required this.user,
+    this.onApprove,
+    this.onReject,
+    this.assignedCoursesCount,
+  });
+
+  static Future<void> show(
+    BuildContext context, {
+    required Map<String, dynamic> user,
+    VoidCallback? onApprove,
+    VoidCallback? onReject,
+    int? assignedCoursesCount,
+  }) {
+    return showDialog(
+      context: context,
+      builder: (_) => UserRegistrationDetailDialog(
+        user: user,
+        onApprove: onApprove,
+        onReject: onReject,
+        assignedCoursesCount: assignedCoursesCount,
+      ),
+    );
+  }
+
+  String _formatDate(dynamic raw) {
+    if (raw == null) return '—';
+    try {
+      return DateFormat('d MMM yyyy, h:mm a').format(DateTime.parse(raw.toString()).toLocal());
+    } catch (_) {
+      return raw.toString();
+    }
+  }
+
+  String _valueOrDash(dynamic raw, {String prefix = ''}) {
+    final s = raw?.toString().trim() ?? '';
+    if (s.isEmpty) return '—';
+    return '$prefix$s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final role = (user['role'] as String? ?? 'STUDENT').toUpperCase();
+    final isFaculty = role == 'FACULTY';
+    final isStudent = role == 'STUDENT';
+    final status = (user['status'] as String? ?? 'PENDING').toUpperCase();
+    final isPending = status == 'PENDING';
+    final fullName = _valueOrDash(user['fullName']);
+    final employeeId = (user['employeeId'] as String?)?.trim() ?? '';
+    final accent = isFaculty
+        ? AppTheme.successColor
+        : (role == 'ADMIN' ? AppTheme.kietOrange : AppTheme.kietNavy);
+
+    final statusColor = switch (status) {
+      'ACTIVE' => AppTheme.successColor,
+      'DEACTIVATED' => AppTheme.errorColor,
+      _ => AppTheme.kietOrange,
+    };
+
+    final detailItems = <(String label, String value, bool mono)>[
+      ('Full Name', fullName, false),
+      ('Username', _valueOrDash(user['username'], prefix: '@'), false),
+      ('Email Address', _valueOrDash(user['email']), false),
+      if (isFaculty) ...[
+        ('Department / Branch', _valueOrDash(user['branch']), false),
+        if (assignedCoursesCount != null)
+          ('Assigned Courses', '$assignedCoursesCount', false),
+      ],
+      if (isStudent) ...[
+        ('University Roll No', _valueOrDash(user['rollNo']), true),
+        ("Father's Name", _valueOrDash(user['fatherName']), false),
+        ('Branch', _valueOrDash(user['branch']), false),
+        ('Year', user['year'] != null ? 'Year ${user['year']}' : '—', false),
+        ('Semester', user['semester'] != null ? 'Semester ${user['semester']}' : '—', false),
+        ('Section', _valueOrDash(user['section'], prefix: 'Section '), false),
+      ],
+      ('Role', role, false),
+      ('Registered On', _formatDate(user['createdAt']), false),
+    ];
+
+    final maxH = MediaQuery.sizeOf(context).height * 0.86;
+
+    return Dialog(
+      backgroundColor: AppTheme.cardLight,
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 560, maxHeight: maxH),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Header
+            Container(
+              padding: const EdgeInsets.fromLTRB(22, 18, 14, 18),
+              decoration: const BoxDecoration(
+                color: AppTheme.surfaceFrosted,
+                border: Border(bottom: BorderSide(color: AppTheme.borderSilver)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      isFaculty
+                          ? Icons.badge_outlined
+                          : (isStudent ? Icons.school_outlined : Icons.admin_panel_settings_outlined),
+                      color: accent,
+                      size: 23,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          fullName,
+                          style: const TextStyle(
+                            fontSize: 17.5,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.textObsidian,
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            ErpStatusPill(text: role, color: accent),
+                            ErpStatusPill(
+                              text: isPending ? 'PENDING APPROVAL' : status,
+                              color: statusColor,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close_rounded, color: AppTheme.textMuted),
+                    tooltip: 'Close',
+                  ),
+                ],
+              ),
+            ),
+
+            // Body
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Highlighted Employee ID verification card for Faculty only
+                    if (isFaculty) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                        decoration: BoxDecoration(
+                          color: (employeeId.isNotEmpty ? AppTheme.successColor : AppTheme.warningColor)
+                              .withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: (employeeId.isNotEmpty ? AppTheme.successColor : AppTheme.warningColor)
+                                .withValues(alpha: 0.3),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: AppTheme.borderSilver),
+                              ),
+                              child: Icon(
+                                Icons.verified_user_outlined,
+                                size: 19,
+                                color: employeeId.isNotEmpty ? AppTheme.successColor : AppTheme.warningColor,
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'EMPLOYEE ID (COLLEGE ASSIGNED)',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.7,
+                                      color: employeeId.isNotEmpty ? AppTheme.successColor : AppTheme.warningColor,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  SelectableText(
+                                    employeeId.isNotEmpty ? employeeId : 'Not provided',
+                                    style: TextStyle(
+                                      fontFamily: employeeId.isNotEmpty ? 'monospace' : null,
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w800,
+                                      color: employeeId.isNotEmpty ? AppTheme.textObsidian : AppTheme.textMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (employeeId.isNotEmpty)
+                              IconButton(
+                                tooltip: 'Copy Employee ID',
+                                icon: const Icon(Icons.copy_rounded, size: 18, color: AppTheme.kietNavy),
+                                onPressed: () {
+                                  Clipboard.setData(ClipboardData(text: employeeId));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Copied Employee ID: $employeeId'),
+                                      duration: const Duration(seconds: 2),
+                                    ),
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                    ],
+
+                    Text(
+                      isFaculty
+                          ? 'FACULTY REGISTRATION DETAILS'
+                          : (isStudent ? 'STUDENT REGISTRATION DETAILS' : 'ACCOUNT DETAILS'),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.8,
+                        color: AppTheme.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final twoCol = constraints.maxWidth >= 420;
+                        const gap = 10.0;
+                        final cellWidth = twoCol ? (constraints.maxWidth - gap) / 2 : constraints.maxWidth;
+                        return Wrap(
+                          spacing: gap,
+                          runSpacing: gap,
+                          children: detailItems.map((item) {
+                            return Container(
+                              width: cellWidth,
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                              decoration: BoxDecoration(
+                                color: AppTheme.surfaceFrosted,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: AppTheme.borderSilver),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    item.$1,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppTheme.textMuted,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  SelectableText(
+                                    item.$2,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      fontFamily: item.$3 ? 'monospace' : null,
+                                      color: AppTheme.textObsidian,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }).toList(),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Footer
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+              decoration: const BoxDecoration(
+                color: AppTheme.surfaceFrosted,
+                border: Border(top: BorderSide(color: AppTheme.borderSilver)),
+              ),
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Close'),
+                  ),
+                  if (onReject != null)
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        onReject!();
+                      },
+                      style: OutlinedButton.styleFrom(foregroundColor: AppTheme.errorColor),
+                      icon: const Icon(Icons.close, size: 16),
+                      label: const Text('Reject'),
+                    ),
+                  if (onApprove != null)
+                    ElevatedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        onApprove!();
+                      },
+                      style: ElevatedButton.styleFrom(backgroundColor: AppTheme.successColor),
+                      icon: const Icon(Icons.check, size: 16),
+                      label: const Text('Approve'),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

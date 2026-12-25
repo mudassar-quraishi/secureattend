@@ -121,8 +121,8 @@ class _ExcelImportDialogState extends ConsumerState<ExcelImportDialog> {
   Widget build(BuildContext context) {
     final roleLabel = _isStudent ? 'Students' : 'Faculty';
     final columnsHint = _isStudent
-        ? 'fullName, email, username, password, rollNo, branch, section, semester, fatherName'
-        : 'fullName, email, username, password, branch';
+        ? 'fullName, email, username, password, rollNo, branch, section, year, semester, fatherName'
+        : 'fullName, email, username, password, employeeId, branch';
 
     return AlertDialog(
       title: Row(

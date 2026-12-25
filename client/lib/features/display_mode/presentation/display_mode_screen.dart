@@ -10,6 +10,7 @@ import 'package:stomp_dart_client/stomp_dart_client.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/secureattend_logo.dart';
+import '../../session/presentation/widgets/edit_session_settings_dialog.dart';
 
 /// FR-6: Display Mode — rotating QR token with live real-time attendance panel.
 /// Connects via STOMP WebSocket to:
@@ -28,6 +29,7 @@ class DisplayModeScreen extends ConsumerStatefulWidget {
 class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
     with WidgetsBindingObserver {
   String _currentToken = '';
+  String _currentQrId = '';
   int _sequenceNumber = 0;
   int _attendanceCount = 0;
   bool _isConnected = false;
@@ -38,6 +40,9 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
   Timer? _countdownTimer;
   int _rotationSeconds = 10;
   int _secondsLeft = 10;
+  double _geofenceLat = 0.0;
+  double _geofenceLon = 0.0;
+  int _geofenceRadiusMeters = 100;
   List<Map<String, dynamic>> _attendees = [];
 
   @override
@@ -71,6 +76,8 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
         setState(() {
           _rotationSeconds = rotationSeconds;
           _currentToken = data['token'] as String? ?? '';
+          _currentQrId = data['qrId'] as String? ?? '';
+          _sequenceNumber = (data['sequenceNumber'] as num?)?.toInt() ?? _sequenceNumber;
           _secondsLeft = rotationSeconds;
           _isLoading = false;
         });
@@ -88,6 +95,9 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
         final rotationSeconds = (session['qrRotationSeconds'] as int?) ?? _rotationSeconds;
         setState(() {
           _rotationSeconds = rotationSeconds;
+          _geofenceLat = (session['geofenceLat'] as num?)?.toDouble() ?? _geofenceLat;
+          _geofenceLon = (session['geofenceLon'] as num?)?.toDouble() ?? _geofenceLon;
+          _geofenceRadiusMeters = (session['geofenceRadiusMeters'] as num?)?.toInt() ?? _geofenceRadiusMeters;
           _sessionCourse = '${session['courseCode']} — ${session['courseName']}';
           _attendanceCount = (session['attendanceSummary']?['present'] as int?) ?? 0;
         });
@@ -165,20 +175,58 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
         if (!mounted || frame.body == null) return;
         try {
           final body = frame.body!;
-          final tokenMatch = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
-          final seqMatch = RegExp(r'"sequenceNumber"\s*:\s*(\d+)').firstMatch(body);
-          final rotMatch = RegExp(r'"rotationSeconds"\s*:\s*(\d+)').firstMatch(body);
+          Map<String, dynamic>? parsed;
+          try {
+            parsed = jsonDecode(body) as Map<String, dynamic>?;
+          } catch (_) {}
 
-          if (tokenMatch != null) {
-            final rotSeconds = rotMatch != null ? int.parse(rotMatch.group(1)!) : _rotationSeconds;
+          final token = parsed?['token']?.toString() ??
+              RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body)?.group(1);
+          final qrId = parsed?['qrId']?.toString() ??
+              RegExp(r'"qrId"\s*:\s*"([^"]+)"').firstMatch(body)?.group(1);
+          final seqVal = (parsed?['sequenceNumber'] as num?)?.toInt() ??
+              int.tryParse(RegExp(r'"sequenceNumber"\s*:\s*(\d+)').firstMatch(body)?.group(1) ?? '');
+          final rotVal = (parsed?['rotationSeconds'] as num?)?.toInt() ??
+              int.tryParse(RegExp(r'"rotationSeconds"\s*:\s*(\d+)').firstMatch(body)?.group(1) ?? '');
+
+          if (token != null && token.isNotEmpty) {
+            final rotSeconds = rotVal ?? _rotationSeconds;
             setState(() {
               _rotationSeconds = rotSeconds;
-              _currentToken = tokenMatch.group(1)!;
-              _sequenceNumber = seqMatch != null ? int.parse(seqMatch.group(1)!) : _sequenceNumber + 1;
+              _currentToken = token;
+              if (qrId != null && qrId.isNotEmpty) {
+                _currentQrId = qrId;
+              }
+              _sequenceNumber = seqVal ?? _sequenceNumber + 1;
               _secondsLeft = rotSeconds;
             });
             _startCountdown(rotSeconds);
           }
+        } catch (_) {}
+      },
+    );
+
+    // Subscribe to live session settings updates (QR rotation / geofence edits)
+    _stompClient!.subscribe(
+      destination: '/topic/session/${widget.sessionId}/settings',
+      callback: (frame) {
+        if (!mounted || frame.body == null) return;
+        try {
+          final parsed = jsonDecode(frame.body!) as Map<String, dynamic>?;
+          if (parsed == null) return;
+          final newRot = (parsed['qrRotationSeconds'] as num?)?.toInt();
+          final newRadius = (parsed['geofenceRadiusMeters'] as num?)?.toInt();
+          final newLat = (parsed['geofenceLat'] as num?)?.toDouble();
+          final newLon = (parsed['geofenceLon'] as num?)?.toDouble();
+          setState(() {
+            if (newRot != null && newRot > 0) {
+              _rotationSeconds = newRot;
+              if (_secondsLeft > newRot) _secondsLeft = newRot;
+            }
+            if (newRadius != null && newRadius > 0) _geofenceRadiusMeters = newRadius;
+            if (newLat != null) _geofenceLat = newLat;
+            if (newLon != null) _geofenceLon = newLon;
+          });
         } catch (_) {}
       },
     );
@@ -238,6 +286,10 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
           setState(() {
             _rotationSeconds = rotationSeconds;
             _currentToken = data['token'] as String? ?? _currentToken;
+            final nextQrId = data['qrId'] as String?;
+            if (nextQrId != null && nextQrId.isNotEmpty) {
+              _currentQrId = nextQrId;
+            }
             _sequenceNumber++;
             _secondsLeft = rotationSeconds;
           });
@@ -262,6 +314,32 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
         }
       });
     });
+  }
+
+  Future<void> _openEditSettings() async {
+    await EditSessionSettingsDialog.show(
+      context,
+      sessionId: widget.sessionId,
+      courseLabel: _sessionCourse ?? 'Active Session',
+      initialLat: _geofenceLat,
+      initialLon: _geofenceLon,
+      initialRadiusMeters: _geofenceRadiusMeters,
+      initialRotationSeconds: _rotationSeconds,
+      onSaved: (updated) {
+        if (!mounted) return;
+        final nextRotation = (updated['qrRotationSeconds'] as num?)?.toInt() ?? _rotationSeconds;
+        setState(() {
+          _rotationSeconds = nextRotation;
+          if (_secondsLeft > nextRotation) _secondsLeft = nextRotation;
+          _geofenceLat = (updated['geofenceLat'] as num?)?.toDouble() ?? _geofenceLat;
+          _geofenceLon = (updated['geofenceLon'] as num?)?.toDouble() ?? _geofenceLon;
+          _geofenceRadiusMeters = (updated['geofenceRadiusMeters'] as num?)?.toInt() ?? _geofenceRadiusMeters;
+        });
+        if (!_isConnected) {
+          _startFallbackPolling();
+        }
+      },
+    );
   }
 
   Future<void> _closeSession() async {
@@ -457,7 +535,21 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
               ],
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
+
+          // Edit session settings button
+          OutlinedButton.icon(
+            onPressed: _openEditSettings,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppTheme.kietNavy,
+              side: BorderSide(color: AppTheme.kietNavy.withValues(alpha: 0.3)),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+            icon: const Icon(Icons.tune_rounded, size: 17),
+            label: const Text('Settings'),
+          ),
+          const SizedBox(width: 8),
 
           // Close session button
           ElevatedButton.icon(
@@ -533,7 +625,62 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
                       ),
                     ),
                   ),
-                  const SizedBox(height: 24),
+                  if (_currentQrId.isNotEmpty) ...[
+                    const SizedBox(height: 20),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: AppTheme.kietNavySoft,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AppTheme.kietNavy.withValues(alpha: 0.2)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'QR ID',
+                                style: TextStyle(
+                                  color: AppTheme.textMuted,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 1.1,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              SelectableText(
+                                _currentQrId,
+                                style: const TextStyle(
+                                  fontFamily: 'monospace',
+                                  color: AppTheme.kietNavy,
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 3.0,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(width: 14),
+                          IconButton(
+                            tooltip: 'Copy QR ID',
+                            icon: const Icon(Icons.copy_rounded, color: AppTheme.kietNavy, size: 20),
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: _currentQrId));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Copied QR ID: $_currentQrId'),
+                                  duration: const Duration(seconds: 2),
+                                ),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
 
                   // Countdown ring & sequence
                   Container(
@@ -577,9 +724,41 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
                       ],
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceFrosted,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppTheme.borderSilver),
+                        ),
+                        child: Text(
+                          'Rotation: ${_rotationSeconds}s',
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.textMuted),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceFrosted,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppTheme.borderSilver),
+                        ),
+                        child: Text(
+                          'Geofence: ${_geofenceRadiusMeters}m radius',
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.textMuted),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   const Text(
-                    'Point your phone camera at this QR code with the SecureAttend app',
+                    'Point your phone camera at this QR code or enter the QR ID manually in SecureAttend',
                     style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
                     textAlign: TextAlign.center,
                   ),

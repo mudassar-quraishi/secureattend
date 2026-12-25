@@ -39,6 +39,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
   String _studentSearchQuery = '';
   String _studentStatusFilter = 'ALL';
   String? _studentBranchFilter;
+  int? _studentYearFilter;
+  int? _studentSemesterFilter;
 
   final _facultySearchController = TextEditingController();
   String _facultySearchQuery = '';
@@ -807,10 +809,14 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
           searchController: _studentSearchController,
           searchQuery: _studentSearchQuery,
           branchFilter: _studentBranchFilter,
+          yearFilter: _studentYearFilter,
+          semesterFilter: _studentSemesterFilter,
           statusFilter: _studentStatusFilter,
           branches: _branches,
           onSearchChanged: (v) => setState(() => _studentSearchQuery = v),
           onBranchChanged: (v) => setState(() => _studentBranchFilter = v),
+          onYearChanged: (v) => setState(() => _studentYearFilter = v),
+          onSemesterChanged: (v) => setState(() => _studentSemesterFilter = v),
           onStatusChanged: (v) => setState(() => _studentStatusFilter = v),
           onRefresh: _loadUsers,
           onDownloadTemplate: () => _downloadSampleTemplate('STUDENT'),
@@ -903,6 +909,42 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
         );
     }
   }
+}
+
+// ─── Course Enrollment Eligibility Filter ────────────────────────────────────
+/// Returns only ACTIVE students matching the course's branch (case-insensitive),
+/// year, semester, and section (case-insensitive). Returns empty if any cohort field is missing on the course.
+List<Map<String, dynamic>> filterEligibleStudentsForCourse(
+  List<Map<String, dynamic>> allUsers,
+  Map<String, dynamic> course,
+) {
+  final targetBranch = (course['branch'] as String?)?.trim().toLowerCase();
+  final courseYear = (course['year'] as num?)?.toInt();
+  final courseSemester = (course['semester'] as num?)?.toInt();
+  final targetSection = (course['section'] as String?)?.trim().toLowerCase();
+  if (targetBranch == null ||
+      targetBranch.isEmpty ||
+      courseYear == null ||
+      courseSemester == null ||
+      targetSection == null ||
+      targetSection.isEmpty) {
+    return const [];
+  }
+
+  return allUsers.where((u) {
+    final isStudent = u['role'] == 'STUDENT';
+    final isActive = u['status'] == 'ACTIVE';
+    final studentBranch = (u['branch'] as String?)?.trim().toLowerCase();
+    final studentYear = (u['year'] as num?)?.toInt();
+    final studentSemester = (u['semester'] as num?)?.toInt();
+    final studentSection = (u['section'] as String?)?.trim().toLowerCase();
+    return isStudent &&
+        isActive &&
+        studentBranch == targetBranch &&
+        studentYear == courseYear &&
+        studentSemester == courseSemester &&
+        studentSection == targetSection;
+  }).toList();
 }
 
 // ─── Comprehensive Course Enrollment & Enrolled Students Dialog ───────────────
@@ -1069,16 +1111,26 @@ class _CourseEnrollmentDialogState
 
   Future<void> _showBulkEnrollBranchConfirmation() async {
     final branch = widget.course['branch'] as String?;
-    if (branch == null || branch.isEmpty) {
+    final courseYear = (widget.course['year'] as num?)?.toInt();
+    final courseSemester = (widget.course['semester'] as num?)?.toInt();
+    final courseSection = (widget.course['section'] as String?)?.trim();
+    if (branch == null ||
+        branch.trim().isEmpty ||
+        courseYear == null ||
+        courseSemester == null ||
+        courseSection == null ||
+        courseSection.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-              'Course has no branch assigned. Edit the course to assign a branch first.'),
+              'Course must have branch, year, semester, and section assigned. Edit the course first.'),
           backgroundColor: AppTheme.warningColor,
         ),
       );
       return;
     }
+
+    final cohortLabel = '$branch • Year $courseYear • Sem $courseSemester • Sec $courseSection';
 
     try {
       final preview = await ref
@@ -1104,7 +1156,7 @@ class _CourseEnrollmentDialogState
               ],
             ),
             content: Text(
-              'All $total active students from branch "$branch" are already enrolled in this course.',
+              'All $total active students matching "$cohortLabel" are already enrolled in this course.',
             ),
             actions: [
               ElevatedButton(
@@ -1123,7 +1175,7 @@ class _CourseEnrollmentDialogState
               const Icon(Icons.group_add_outlined,
                   color: AppTheme.primaryColor, size: 24),
               const SizedBox(width: 10),
-              Text('Bulk Enroll $branch Students'),
+              Expanded(child: Text('Bulk Enroll $branch (Yr $courseYear • Sem $courseSemester • Sec $courseSection)')),
             ],
           ),
           content: Column(
@@ -1131,7 +1183,7 @@ class _CourseEnrollmentDialogState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Enroll all active students from branch "$branch" into "${widget.course['code']} — ${widget.course['name']}"?',
+                'Enroll all active students matching "$cohortLabel" into "${widget.course['code']} — ${widget.course['name']}"?',
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 14),
@@ -1143,7 +1195,7 @@ class _CourseEnrollmentDialogState
                 ),
                 child: Column(
                   children: [
-                    _previewRow('Total Active in $branch', '$total'),
+                    _previewRow('Total Active ($cohortLabel)', '$total'),
                     const Divider(height: 12),
                     _previewRow('Already Enrolled', '$already'),
                     const Divider(height: 12),
@@ -1186,7 +1238,7 @@ class _CourseEnrollmentDialogState
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-                '$enrolled students from branch "$branch" enrolled successfully!'),
+                '$enrolled students matching "$cohortLabel" enrolled successfully!'),
             backgroundColor: AppTheme.successColor,
           ),
         );
@@ -1226,20 +1278,19 @@ class _CourseEnrollmentDialogState
     final courseCode = widget.course['code'] as String? ?? '';
     final courseName = widget.course['name'] as String? ?? '';
     final branch = widget.course['branch'] as String?;
+    final courseYear = (widget.course['year'] as num?)?.toInt();
+    final courseSemester = (widget.course['semester'] as num?)?.toInt();
+    final courseSection = (widget.course['section'] as String?)?.trim();
+    final hasCohort = branch != null &&
+        branch.trim().isNotEmpty &&
+        courseYear != null &&
+        courseSemester != null &&
+        courseSection != null &&
+        courseSection.isNotEmpty;
     final enrolledIds = _enrolledStudents.map((s) => s['id'] as String).toSet();
 
-    // Only active students belonging to the exact same branch as the course
-    final allStudents = widget.allUsers.where((u) {
-      final isStudent = u['role'] == 'STUDENT';
-      final isActive = u['status'] == 'ACTIVE';
-      final studentBranch = (u['branch'] as String?)?.trim().toLowerCase();
-      final targetBranch = branch?.trim().toLowerCase();
-      final hasBranchMatch = targetBranch != null &&
-          targetBranch.isNotEmpty &&
-          studentBranch != null &&
-          studentBranch == targetBranch;
-      return isStudent && isActive && hasBranchMatch;
-    }).toList();
+    // Only active students matching the exact branch, year, and semester of the course
+    final allStudents = filterEligibleStudentsForCourse(widget.allUsers, widget.course);
 
     final q = _searchQuery.toLowerCase();
     final filteredAvailableStudents = allStudents.where((s) {
@@ -1284,7 +1335,13 @@ class _CourseEnrollmentDialogState
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${branch != null ? 'Branch: $branch • ' : ''}Course Enrollment Management',
+                      [
+                        if (branch != null && branch.trim().isNotEmpty) 'Branch: $branch',
+                        if (courseYear != null) 'Year $courseYear',
+                        if (courseSemester != null) 'Sem $courseSemester',
+                        if (courseSection != null && courseSection.isNotEmpty) 'Sec $courseSection',
+                        'Course Enrollment Management',
+                      ].join(' • '),
                       style:
                           TextStyle(fontSize: 12, color: Colors.grey.shade500),
                     ),
@@ -1299,14 +1356,14 @@ class _CourseEnrollmentDialogState
           ),
           const SizedBox(height: 12),
 
-          // Bulk Enroll from Branch Button (if branch assigned)
-          if (branch != null && branch.isNotEmpty) ...[
+          // Bulk Enroll from Matching Cohort Button (if branch, year, semester & section assigned)
+          if (hasCohort) ...[
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
                 onPressed: _showBulkEnrollBranchConfirmation,
                 icon: const Icon(Icons.group_add_outlined, size: 18),
-                label: Text('Enroll All Students from Branch ($branch)'),
+                label: Text('Enroll All Eligible ($branch • Yr $courseYear • Sem $courseSemester • Sec $courseSection)'),
                 style: ElevatedButton.styleFrom(
                   backgroundColor:
                       AppTheme.primaryColor.withValues(alpha: 0.12),
@@ -1366,7 +1423,7 @@ class _CourseEnrollmentDialogState
             _buildEnrolledTab(),
 
             // ── Tab 2: Enroll New Students ────────────────────────────────
-            _buildEnrollNewTab(filteredAvailableStudents, enrolledIds, branch),
+            _buildEnrollNewTab(filteredAvailableStudents, enrolledIds, branch, courseYear, courseSemester, courseSection),
           ],
         ),
       ),
@@ -1434,6 +1491,8 @@ class _CourseEnrollmentDialogState
         final email = student['email'] as String? ?? '';
         final rollNo = student['rollNo'] as String?;
         final sBranch = student['branch'] as String?;
+        final sYear = (student['year'] as num?)?.toInt();
+        final sSemester = (student['semester'] as num?)?.toInt();
         final section = student['section'] as String?;
 
         final initials = name.trim().isEmpty
@@ -1479,6 +1538,14 @@ class _CourseEnrollmentDialogState
                     Text('• $sBranch',
                         style:
                             const TextStyle(fontSize: 11, color: Colors.grey)),
+                  if (sYear != null)
+                    Text('• Yr $sYear',
+                        style:
+                            const TextStyle(fontSize: 11, color: Colors.grey)),
+                  if (sSemester != null)
+                    Text('• Sem $sSemester',
+                        style:
+                            const TextStyle(fontSize: 11, color: Colors.grey)),
                   if (section != null && section.isNotEmpty)
                     Text('• Sec $section',
                         style:
@@ -1500,9 +1567,20 @@ class _CourseEnrollmentDialogState
     );
   }
 
-  Widget _buildEnrollNewTab(List<Map<String, dynamic>> students,
-      Set<String> enrolledIds, String? courseBranch) {
-    if (courseBranch == null || courseBranch.trim().isEmpty) {
+  Widget _buildEnrollNewTab(
+    List<Map<String, dynamic>> students,
+    Set<String> enrolledIds,
+    String? courseBranch,
+    int? courseYear,
+    int? courseSemester,
+    String? courseSection,
+  ) {
+    if (courseBranch == null ||
+        courseBranch.trim().isEmpty ||
+        courseYear == null ||
+        courseSemester == null ||
+        courseSection == null ||
+        courseSection.trim().isEmpty) {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
@@ -1513,12 +1591,12 @@ class _CourseEnrollmentDialogState
                   size: 48, color: AppTheme.warningColor),
               SizedBox(height: 12),
               Text(
-                'No Branch Assigned to Course',
+                'Incomplete Course Cohort',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
               ),
               SizedBox(height: 8),
               Text(
-                'Students and courses must belong to the same branch to be enrolled. Please edit this course and assign a branch (e.g. CSE, IT, MCA) first.',
+                'Students must match the course branch, year, semester, and section to be enrolled. Please edit this course and assign Branch, Year, Semester, and Section first.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.grey, fontSize: 13),
               ),
@@ -1528,6 +1606,7 @@ class _CourseEnrollmentDialogState
       );
     }
 
+    final cohortLabel = '$courseBranch • Year $courseYear • Sem $courseSemester • Sec $courseSection';
     final unenrolledStudents =
         students.where((s) => !enrolledIds.contains(s['id'])).toList();
 
@@ -1535,7 +1614,7 @@ class _CourseEnrollmentDialogState
       children: [
         const SizedBox(height: 8),
 
-        // Branch eligibility info banner
+        // Cohort eligibility info banner
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
@@ -1551,7 +1630,7 @@ class _CourseEnrollmentDialogState
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  'Eligible branch: $courseBranch (only $courseBranch students can be enrolled)',
+                  'Eligible: $cohortLabel (only matching students appear)',
                   style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -1567,7 +1646,7 @@ class _CourseEnrollmentDialogState
         TextField(
           controller: _searchController,
           decoration: InputDecoration(
-            hintText: 'Search $courseBranch students by name, email, roll...',
+            hintText: 'Search eligible students by name, email, roll...',
             prefixIcon: const Icon(Icons.search, size: 18),
             suffixIcon: _searchQuery.isNotEmpty
                 ? IconButton(
@@ -1630,15 +1709,16 @@ class _CourseEnrollmentDialogState
                         const SizedBox(height: 12),
                         Text(
                           _searchQuery.isEmpty
-                              ? 'No active students found in branch "$courseBranch"'
-                              : 'No "$courseBranch" students match "$_searchQuery"',
+                              ? 'No active students match $cohortLabel'
+                              : 'No eligible students match "$_searchQuery"',
                           style: const TextStyle(
                               fontWeight: FontWeight.w600, fontSize: 14),
+                          textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 6),
                         Text(
                           _searchQuery.isEmpty
-                              ? 'Only students belonging to branch "$courseBranch" can be enrolled in this course.'
+                              ? 'Only active students matching branch, year, semester, and section can be enrolled in this course.'
                               : 'Try adjusting your search query.',
                           style:
                               const TextStyle(color: Colors.grey, fontSize: 12),
@@ -1659,6 +1739,8 @@ class _CourseEnrollmentDialogState
                     final email = s['email'] as String? ?? '';
                     final rollNo = s['rollNo'] as String?;
                     final sBranch = s['branch'] as String?;
+                    final sYear = (s['year'] as num?)?.toInt();
+                    final sSemester = (s['semester'] as num?)?.toInt();
                     final section = s['section'] as String?;
 
                     return ListTile(
@@ -1673,7 +1755,7 @@ class _CourseEnrollmentDialogState
                         ),
                       ),
                       subtitle: Text(
-                        '$email${rollNo != null ? ' • Roll: $rollNo' : ''}${sBranch != null ? ' • $sBranch' : ''}${section != null ? ' (Sec $section)' : ''}',
+                        '$email${rollNo != null ? ' • Roll: $rollNo' : ''}${sBranch != null ? ' • $sBranch' : ''}${sYear != null ? ' • Yr $sYear' : ''}${sSemester != null ? ' • Sem $sSemester' : ''}${section != null ? ' (Sec $section)' : ''}',
                         style:
                             const TextStyle(fontSize: 11, color: Colors.grey),
                       ),
