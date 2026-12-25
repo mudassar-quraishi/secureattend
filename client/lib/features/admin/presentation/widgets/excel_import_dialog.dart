@@ -121,10 +121,12 @@ class _ExcelImportDialogState extends ConsumerState<ExcelImportDialog> {
   Widget build(BuildContext context) {
     final roleLabel = _isStudent ? 'Students' : 'Faculty';
     final columnsHint = _isStudent
-        ? 'fullName, email, username, password, rollNo, branch, section, semester, fatherName'
-        : 'fullName, email, username, password, branch';
+        ? 'fullName, email, username, password, rollNo, branch, section, year, semester, fatherName'
+        : 'fullName, email, username, password, employeeId, branch';
 
+    final compact = MediaQuery.sizeOf(context).width < 600;
     return AlertDialog(
+      insetPadding: EdgeInsets.symmetric(horizontal: compact ? 10 : 24, vertical: compact ? 14 : 24),
       title: Row(
         children: [
           Container(
@@ -144,9 +146,11 @@ class _ExcelImportDialogState extends ConsumerState<ExcelImportDialog> {
           ),
         ],
       ),
-      content: SizedBox(
-        width: 520,
-        child: SingleChildScrollView(
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -294,6 +298,7 @@ class _ExcelImportDialogState extends ConsumerState<ExcelImportDialog> {
               ],
             ],
           ),
+        ),
         ),
       ),
       actions: [

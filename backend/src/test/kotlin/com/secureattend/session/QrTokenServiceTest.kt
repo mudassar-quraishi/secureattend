@@ -110,4 +110,87 @@ class QrTokenServiceTest {
 
         assertEquals(token1, token2, "Token should be cached during rotation interval")
     }
+
+    @Test
+    fun `generateQrToken and getCurrentQrInfo produce cached XXXX-XXXX QR ID using unambiguous alphabet`() {
+        val info1 = qrTokenService.getCurrentQrInfo(sessionId)
+        assertNotNull(info1)
+        assertTrue(Regex("^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$").matches(info1!!.qrId))
+        assertTrue(info1.token.isNotEmpty())
+
+        val info2 = qrTokenService.getCurrentQrInfo(sessionId)
+        assertEquals(info1.token, info2?.token)
+        assertEquals(info1.qrId, info2?.qrId)
+    }
+
+    @Test
+    fun `resolveQrToken resolves exact, lowercase, hyphen-less QR IDs and full JWTs`() {
+        val info = qrTokenService.generateQrToken(sessionId)!!
+
+        val exactResolved = qrTokenService.resolveQrToken(info.qrId)
+        assertEquals(sessionId to info.token, exactResolved)
+
+        val lowerNoHyphen = info.qrId.lowercase().replace("-", "")
+        val normalizedResolved = qrTokenService.resolveQrToken("  $lowerNoHyphen  ")
+        assertEquals(sessionId to info.token, normalizedResolved)
+
+        val jwtResolved = qrTokenService.resolveQrToken(info.token)
+        assertEquals(sessionId to info.token, jwtResolved)
+
+        assertNull(qrTokenService.resolveQrToken("ZZZZ-9999"))
+        assertNull(qrTokenService.resolveQrToken("   "))
+    }
+
+    @Test
+    fun `resolveQrToken returns null once session rotation has stopped`() {
+        val info = qrTokenService.generateQrToken(sessionId)!!
+        qrTokenService.stopRotation(sessionId)
+
+        assertNull(qrTokenService.resolveQrToken(info.qrId))
+    }
+
+    @Test
+    fun `replay protection blocks manual QR ID after JWT scan and vice versa`() {
+        val info = qrTokenService.generateQrToken(sessionId)!!
+
+        // Student scans QR image (JWT) first
+        val firstScan = qrTokenService.validateToken(info.token, student1Id)
+        assertEquals(sessionId, firstScan)
+
+        // Student then tries to submit the paired QR ID -> resolves to the same JWT & nonce -> blocked
+        val resolvedFromQrId = qrTokenService.resolveQrToken(info.qrId)
+        assertNotNull(resolvedFromQrId)
+        val secondAttempt = qrTokenService.validateToken(resolvedFromQrId!!.second, student1Id)
+        assertNull(secondAttempt, "Submitting paired QR ID after scanning JWT must be blocked as replay")
+
+        // Another student uses manual QR ID first, then tries scanning the JWT -> blocked
+        val student2Manual = qrTokenService.resolveQrToken(info.qrId.lowercase().replace("-", ""))!!
+        assertEquals(sessionId, qrTokenService.validateToken(student2Manual.second, student2Id))
+        assertNull(
+            qrTokenService.validateToken(info.token, student2Id),
+            "Scanning JWT after submitting paired QR ID must be blocked as replay"
+        )
+    }
+
+    @Test
+    fun `updateRotationInterval updates active rotation in place without clearing consumed tokens`() {
+        val info = qrTokenService.generateQrToken(sessionId)!!
+        assertEquals(sessionId, qrTokenService.validateToken(info.token, student1Id))
+
+        qrTokenService.updateRotationInterval(sessionId, 30)
+
+        // Cached info immediately reports the updated rotation interval
+        val current = qrTokenService.getCurrentQrInfo(sessionId)!!
+        assertEquals(30, current.rotationSeconds)
+        assertEquals(info.token, current.token)
+        assertEquals(info.qrId, current.qrId)
+
+        // Replay protection for already-marked student remains intact
+        assertNull(
+            qrTokenService.validateToken(info.token, student1Id),
+            "Updating rotation interval must not clear consumedTokens for already-marked students"
+        )
+        // Unscanned student can still validate the active token
+        assertEquals(sessionId, qrTokenService.validateToken(info.token, student2Id))
+    }
 }

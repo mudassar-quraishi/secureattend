@@ -34,6 +34,8 @@ data class RegisterRequest(
     val section: String? = null,
     val rollNo: String? = null,
     val fatherName: String? = null,
+    val employeeId: String? = null,
+    val year: Int? = null,
     val semester: Int? = null
 )
 
@@ -62,6 +64,8 @@ data class UserResponse(
     val section: String? = null,
     val rollNo: String? = null,
     val fatherName: String? = null,
+    val employeeId: String? = null,
+    val year: Int? = null,
     val semester: Int? = null,
     val profilePhotoVersion: Long? = null,
     val createdAt: Instant
@@ -91,6 +95,7 @@ class AuthController(
     private val props: SecureAttendProperties
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
+    private val employeeIdRegex = Regex("^[A-Za-z0-9][A-Za-z0-9._/-]{1,49}$")
 
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
@@ -124,13 +129,20 @@ class AuthController(
             throw com.secureattend.common.exception.ValidationException("role", "Admin accounts cannot be self-registered")
         }
 
-        if (request.fatherName.isNullOrBlank()) {
-            throw com.secureattend.common.exception.ValidationException("fatherName", "Father's name is required")
-        }
         if (request.branch.isNullOrBlank()) {
             throw com.secureattend.common.exception.ValidationException("branch", "Branch is required")
         }
+        val normalizedEmployeeId: String?
+        val normalizedFatherName: String?
+        val normalizedSection: String?
+        val normalizedRollNo: String?
+        val normalizedYear: Int?
+        val normalizedSemester: Int?
+
         if (request.role == UserRole.STUDENT) {
+            if (request.fatherName.isNullOrBlank()) {
+                throw com.secureattend.common.exception.ValidationException("fatherName", "Father's name is required")
+            }
             if (request.section.isNullOrBlank()) {
                 throw com.secureattend.common.exception.ValidationException("section", "Section is required for students")
             }
@@ -140,9 +152,38 @@ class AuthController(
             if (!request.rollNo.trim().matches(Regex("^[0-9]+$"))) {
                 throw com.secureattend.common.exception.ValidationException("rollNo", "Roll number must be numerical only")
             }
+            if (request.year == null || request.year !in 1..4) {
+                throw com.secureattend.common.exception.ValidationException("year", "Year must be between 1 and 4 for students")
+            }
             if (request.semester == null || request.semester !in 1..8) {
                 throw com.secureattend.common.exception.ValidationException("semester", "Semester must be between 1 and 8 for students")
             }
+            normalizedEmployeeId = null
+            normalizedFatherName = request.fatherName.trim()
+            normalizedSection = request.section.trim()
+            normalizedRollNo = request.rollNo.trim()
+            normalizedYear = request.year
+            normalizedSemester = request.semester
+        } else {
+            val empId = request.employeeId?.trim()
+            if (empId.isNullOrBlank()) {
+                throw com.secureattend.common.exception.ValidationException("employeeId", "Employee ID is required for faculty")
+            }
+            if (!employeeIdRegex.matches(empId)) {
+                throw com.secureattend.common.exception.ValidationException(
+                    "employeeId",
+                    "Employee ID must be 2-50 characters using letters, numbers, -, _, ., or /"
+                )
+            }
+            if (userRepository.existsByEmployeeIdIgnoreCase(empId)) {
+                throw ResourceAlreadyExistsException("Employee ID", empId)
+            }
+            normalizedEmployeeId = empId
+            normalizedFatherName = null
+            normalizedSection = null
+            normalizedRollNo = null
+            normalizedYear = null
+            normalizedSemester = null
         }
 
         val user = userRepository.save(
@@ -153,10 +194,12 @@ class AuthController(
                 fullName = request.fullName.trim(),
                 role = request.role,
                 branch = request.branch.trim(),
-                section = request.section?.trim(),
-                rollNo = request.rollNo?.trim(),
-                fatherName = request.fatherName.trim(),
-                semester = if (request.role == UserRole.STUDENT) request.semester else null
+                section = normalizedSection,
+                rollNo = normalizedRollNo,
+                fatherName = normalizedFatherName,
+                employeeId = normalizedEmployeeId,
+                year = normalizedYear,
+                semester = normalizedSemester
             )
         )
 
@@ -275,6 +318,8 @@ class AuthController(
         section = section,
         rollNo = rollNo,
         fatherName = fatherName,
+        employeeId = employeeId,
+        year = year,
         semester = semester,
         profilePhotoVersion = profilePhotoUpdatedAt?.toEpochMilli(),
         createdAt = createdAt

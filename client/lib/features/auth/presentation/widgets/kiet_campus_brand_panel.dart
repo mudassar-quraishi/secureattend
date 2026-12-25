@@ -63,24 +63,28 @@ class KietCampusBrandPanel extends StatelessWidget {
                       borderRadius: 12,
                     ),
                     SizedBox(width: 14),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'KIET UNIVERSITY',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 16,
-                            letterSpacing: 0.5,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'KIET UNIVERSITY',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 16,
+                              letterSpacing: 0.5,
+                            ),
                           ),
-                        ),
-                        Text(
-                          'Academic Attendance Portal',
-                          style:
-                              TextStyle(color: Colors.white70, fontSize: 12.5),
-                        ),
-                      ],
+                          Text(
+                            'Academic Attendance Portal',
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                TextStyle(color: Colors.white70, fontSize: 12.5),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),

@@ -44,6 +44,7 @@ class ExcelImportExportService(
     private val emailRegex = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
     private val usernameRegex = Regex("^[a-zA-Z0-9_]{3,30}$")
     private val rollNoRegex = Regex("^[0-9]+$")
+    private val employeeIdRegex = Regex("^[A-Za-z0-9][A-Za-z0-9._/-]{1,49}$")
 
     /**
      * Generates a ready-to-fill .xlsx template for Student or Faculty onboarding.
@@ -55,10 +56,10 @@ class ExcelImportExportService(
         val guideRows: List<List<String>>
 
         if (role == UserRole.STUDENT) {
-            headers = listOf("fullName", "email", "username", "password", "rollNo", "branch", "section", "semester", "fatherName")
+            headers = listOf("fullName", "email", "username", "password", "rollNo", "branch", "section", "year", "semester", "fatherName")
             sampleRows = listOf(
-                listOf("Aarav Sharma", "aarav.2301$domainHint", "aarav_2301", "Student@1234", "2300290100001", "CSE", "A", "5", "Rajesh Sharma"),
-                listOf("Priya Nair", "priya.2302$domainHint", "priya_2302", "Student@1234", "2300290100002", "CSE-AIML", "B", "5", "Suresh Nair")
+                listOf("Aarav Sharma", "aarav.2301$domainHint", "aarav_2301", "Student@1234", "2300290100001", "CSE", "A", "3", "5", "Rajesh Sharma"),
+                listOf("Priya Nair", "priya.2302$domainHint", "priya_2302", "Student@1234", "2300290100002", "CSE-AIML", "B", "3", "5", "Suresh Nair")
             )
             guideRows = listOf(
                 listOf("fullName", "Required", "Student full name"),
@@ -68,20 +69,22 @@ class ExcelImportExportService(
                 listOf("rollNo", "Optional (Recommended)", "Numeric university roll number"),
                 listOf("branch", "Optional (Recommended)", "e.g. CSE, CSE-AIML, IT, ECE, MCA"),
                 listOf("section", "Optional", "e.g. A, B, C"),
+                listOf("year", "Optional (Recommended)", "Integer 1..4"),
                 listOf("semester", "Optional", "Integer 1..8"),
                 listOf("fatherName", "Optional", "Father / Guardian name")
             )
         } else {
-            headers = listOf("fullName", "email", "username", "password", "branch")
+            headers = listOf("fullName", "email", "username", "password", "employeeId", "branch")
             sampleRows = listOf(
-                listOf("Dr. Meera Singh", "meera.singh$domainHint", "dr_meera", "Faculty@1234", "CSE"),
-                listOf("Prof. Rohan Verma", "rohan.verma$domainHint", "prof_rohan", "Faculty@1234", "CSE-AIML")
+                listOf("Dr. Meera Singh", "meera.singh$domainHint", "dr_meera", "Faculty@1234", "EMP-2001", "CSE"),
+                listOf("Prof. Rohan Verma", "rohan.verma$domainHint", "prof_rohan", "Faculty@1234", "EMP-2002", "CSE-AIML")
             )
             guideRows = listOf(
                 listOf("fullName", "Required", "Faculty full name"),
                 listOf("email", "Required", "Unique institutional email ($domainHint)"),
                 listOf("username", "Optional", "3-30 chars (letters, numbers, underscore)"),
                 listOf("password", "Required unless default set", "Minimum 8 characters"),
+                listOf("employeeId", "Optional (Recommended)", "College-assigned Employee ID (e.g. EMP-2001)"),
                 listOf("branch", "Optional (Recommended)", "Department / Branch (e.g. CSE, IT)")
             )
         }
@@ -158,6 +161,7 @@ class ExcelImportExportService(
         val allowedDomains = props.auth.domainList()
         val seenEmails = mutableSetOf<String>()
         val seenUsernames = mutableSetOf<String>()
+        val seenEmployeeIds = mutableSetOf<String>()
         val errors = mutableListOf<ImportRowError>()
         val toSave = mutableListOf<User>()
 
@@ -169,7 +173,9 @@ class ExcelImportExportService(
             val branch = rowMap.value("branch", "department", "dept")?.uppercase()
             val section = rowMap.value("section", "sec")?.uppercase()
             val rollNo = rowMap.value("rollno", "rollnumber", "roll")
+            val employeeId = rowMap.value("employeeid", "empid", "eid", "employeecode", "staffid")
             val fatherName = rowMap.value("fathername", "guardianname", "father")
+            val yearRaw = rowMap.value("year", "studyyear", "academicyear")
             val semesterRaw = rowMap.value("semester", "sem")
 
             val rowError = validateImportRow(
@@ -178,11 +184,14 @@ class ExcelImportExportService(
                 username = username,
                 password = password,
                 rollNo = rollNo,
+                employeeId = employeeId,
+                yearRaw = yearRaw,
                 semesterRaw = semesterRaw,
                 role = role,
                 allowedDomains = allowedDomains,
                 seenEmails = seenEmails,
-                seenUsernames = seenUsernames
+                seenUsernames = seenUsernames,
+                seenEmployeeIds = seenEmployeeIds
             )
 
             if (rowError != null) {
@@ -191,9 +200,11 @@ class ExcelImportExportService(
             }
 
             val validEmail = email!!
+            val parsedYear = yearRaw?.toIntOrNull()
             val parsedSem = semesterRaw?.toIntOrNull()
             seenEmails += validEmail
             if (username != null) seenUsernames += username
+            if (role == UserRole.FACULTY && employeeId != null) seenEmployeeIds += employeeId.lowercase()
 
             toSave += User(
                 email = validEmail,
@@ -206,6 +217,8 @@ class ExcelImportExportService(
                 section = if (role == UserRole.STUDENT) section else null,
                 rollNo = if (role == UserRole.STUDENT) rollNo else null,
                 fatherName = if (role == UserRole.STUDENT) fatherName else null,
+                employeeId = if (role == UserRole.FACULTY) employeeId else null,
+                year = if (role == UserRole.STUDENT) parsedYear else null,
                 semester = if (role == UserRole.STUDENT) parsedSem else null
             )
         }
@@ -332,11 +345,14 @@ class ExcelImportExportService(
         username: String?,
         password: String?,
         rollNo: String?,
+        employeeId: String?,
+        yearRaw: String?,
         semesterRaw: String?,
         role: UserRole,
         allowedDomains: List<String>,
         seenEmails: Set<String>,
-        seenUsernames: Set<String>
+        seenUsernames: Set<String>,
+        seenEmployeeIds: Set<String>
     ): String? {
         if (fullName.isNullOrBlank()) return "Full name is required"
         if (email.isNullOrBlank() || !emailRegex.matches(email)) return "Valid email is required"
@@ -357,9 +373,20 @@ class ExcelImportExportService(
         }
         if (role == UserRole.STUDENT) {
             if (rollNo != null && !rollNoRegex.matches(rollNo)) return "Roll number must contain digits only"
+            if (yearRaw != null) {
+                val yr = yearRaw.toIntOrNull() ?: return "Year must be an integer"
+                if (yr !in 1..4) return "Year must be between 1 and 4"
+            }
             if (semesterRaw != null) {
                 val sem = semesterRaw.toIntOrNull() ?: return "Semester must be an integer"
                 if (sem !in 1..12) return "Semester must be between 1 and 12"
+            }
+        } else if (role == UserRole.FACULTY && employeeId != null) {
+            if (!employeeIdRegex.matches(employeeId)) {
+                return "Employee ID must be 2-50 characters using letters, numbers, -, _, ., or /"
+            }
+            if (seenEmployeeIds.contains(employeeId.lowercase()) || userRepository.existsByEmployeeIdIgnoreCase(employeeId)) {
+                return "Duplicate Employee ID already registered"
             }
         }
         return null

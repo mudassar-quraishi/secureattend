@@ -47,6 +47,12 @@ data class User(
     @Column(name = "father_name", nullable = true)
     var fatherName: String? = null,
 
+    @Column(name = "employee_id", nullable = true)
+    var employeeId: String? = null,
+
+    @Column(name = "study_year", nullable = true)
+    var year: Int? = null,
+
     @Column(nullable = true)
     var semester: Int? = null,
 

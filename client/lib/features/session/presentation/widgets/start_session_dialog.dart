@@ -214,12 +214,13 @@ class _StartSessionDialogState extends ConsumerState<StartSessionDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final maxH = MediaQuery.sizeOf(context).height * 0.88;
+    final compact = MediaQuery.sizeOf(context).width < 600;
+    final maxH = MediaQuery.sizeOf(context).height * (compact ? 0.92 : 0.88);
     return Dialog(
       backgroundColor: AppTheme.cardLight,
       surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      insetPadding: EdgeInsets.symmetric(horizontal: compact ? 10 : 20, vertical: compact ? 14 : 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(compact ? 14 : 18)),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: 620, maxHeight: maxH),
@@ -304,24 +305,25 @@ class _StartSessionDialogState extends ConsumerState<StartSessionDialog> {
 
             // Fixed Footer Bar
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+              padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 22, vertical: compact ? 12 : 14),
               decoration: const BoxDecoration(
                 color: AppTheme.surfaceFrosted,
                 border: Border(top: BorderSide(color: AppTheme.borderSilver)),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
                 children: [
                   OutlinedButton(
                     onPressed: _isSubmitting ? null : () => Navigator.pop(context, false),
                     child: const Text('Cancel'),
                   ),
-                  const SizedBox(width: 10),
                   ElevatedButton.icon(
                     onPressed: (_isSubmitting || _courses.isEmpty) ? null : _submit,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppTheme.kietOrange,
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                      padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 20, vertical: 12),
                     ),
                     icon: _isSubmitting
                         ? const SizedBox(
@@ -330,7 +332,7 @@ class _StartSessionDialogState extends ConsumerState<StartSessionDialog> {
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           )
                         : const Icon(Icons.play_arrow_rounded, size: 18),
-                    label: Text(_isSubmitting ? 'Starting...' : 'Launch Live Session'),
+                    label: Text(_isSubmitting ? 'Starting...' : (compact ? 'Start Session' : 'Launch Live Session')),
                   ),
                 ],
               ),

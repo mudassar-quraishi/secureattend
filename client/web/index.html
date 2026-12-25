@@ -4,6 +4,7 @@
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="SecureAttend — Multi-signal anti-proxy attendance verification system">
 
@@ -94,6 +95,13 @@
       border: 1px solid rgba(241, 80, 37, 0.35);
       padding: 6px 16px;
       border-radius: 20px;
+      text-align: center;
+      max-width: 90vw;
+    }
+    @media (max-width: 600px) {
+      .qr-frame-box { width: 92vw; border-radius: 16px; }
+      #qr-cancel-btn { margin-top: 18px; padding: 11px 28px; font-size: 13.5px; }
+      #qr-status { margin-top: 14px; font-size: 12px; padding: 5px 12px; }
     }
   </style>
 </head>

@@ -18,16 +18,16 @@ data class Session(
     val facultyId: UUID,
 
     @Column(name = "geofence_lat", nullable = false)
-    val geofenceLat: Double,
+    var geofenceLat: Double,
 
     @Column(name = "geofence_lon", nullable = false)
-    val geofenceLon: Double,
+    var geofenceLon: Double,
 
     @Column(name = "geofence_radius_meters", nullable = false)
-    val geofenceRadiusMeters: Int = 100,
+    var geofenceRadiusMeters: Int = 100,
 
     @Column(name = "qr_rotation_seconds", nullable = false)
-    val qrRotationSeconds: Int = 10,
+    var qrRotationSeconds: Int = 10,
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)

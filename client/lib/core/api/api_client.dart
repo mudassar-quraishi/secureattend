@@ -139,6 +139,8 @@ class ApiClient {
     String? section,
     String? rollNo,
     String? fatherName,
+    String? employeeId,
+    int? year,
     int? semester,
   }) async {
     final response = await _dio.post('/auth/register', data: {
@@ -151,6 +153,8 @@ class ApiClient {
       if (section != null) 'section': section,
       if (rollNo != null) 'rollNo': rollNo,
       if (fatherName != null) 'fatherName': fatherName,
+      if (employeeId != null && employeeId.isNotEmpty) 'employeeId': employeeId,
+      if (year != null) 'year': year,
       if (semester != null) 'semester': semester,
     });
     return response.data;
@@ -244,6 +248,22 @@ class ApiClient {
   Future<Map<String, dynamic>> closeSession(String sessionId) async {
     final response = await _dio.patch('/sessions/$sessionId/close');
     return response.data;
+  }
+
+  Future<Map<String, dynamic>> updateSessionSettings(
+    String sessionId, {
+    double? geofenceLat,
+    double? geofenceLon,
+    int? geofenceRadiusMeters,
+    int? qrRotationSeconds,
+  }) async {
+    final response = await _dio.patch('/sessions/$sessionId/settings', data: {
+      if (geofenceLat != null) 'geofenceLat': geofenceLat,
+      if (geofenceLon != null) 'geofenceLon': geofenceLon,
+      if (geofenceRadiusMeters != null) 'geofenceRadiusMeters': geofenceRadiusMeters,
+      if (qrRotationSeconds != null) 'qrRotationSeconds': qrRotationSeconds,
+    });
+    return Map<String, dynamic>.from(response.data ?? {});
   }
 
   Future<Map<String, dynamic>> getSession(String sessionId) async {
@@ -349,6 +369,7 @@ class ApiClient {
     String? branch,
     int? year,
     int? semester,
+    String? section,
     String? facultyId,
     String? academicSession,
     String? courseType,
@@ -361,6 +382,7 @@ class ApiClient {
       if (branch != null && branch.isNotEmpty) 'branch': branch,
       if (year != null) 'year': year,
       if (semester != null) 'semester': semester,
+      if (section != null && section.isNotEmpty) 'section': section,
       if (facultyId != null && facultyId.isNotEmpty) 'facultyId': facultyId,
       if (academicSession != null && academicSession.isNotEmpty) 'academicSession': academicSession,
       if (courseType != null && courseType.isNotEmpty) 'courseType': courseType,
@@ -377,6 +399,7 @@ class ApiClient {
     String? branch,
     int? year,
     int? semester,
+    String? section,
     String? facultyId,
     String? academicSession,
     String? courseType,
@@ -389,6 +412,7 @@ class ApiClient {
       if (branch != null) 'branch': branch,
       if (year != null) 'year': year,
       if (semester != null) 'semester': semester,
+      if (section != null && section.isNotEmpty) 'section': section,
       if (facultyId != null) 'facultyId': facultyId,
       if (academicSession != null) 'academicSession': academicSession,
       if (courseType != null) 'courseType': courseType,
@@ -407,6 +431,7 @@ class ApiClient {
     String? branch,
     String? facultyId,
     int? semester,
+    String? section,
     String? academicSession,
     bool? isActive,
     int page = 0,
@@ -417,6 +442,7 @@ class ApiClient {
     if (branch != null && branch.isNotEmpty) params['branch'] = branch;
     if (facultyId != null && facultyId.isNotEmpty) params['facultyId'] = facultyId;
     if (semester != null) params['semester'] = semester;
+    if (section != null && section.isNotEmpty) params['section'] = section;
     if (academicSession != null && academicSession.isNotEmpty) params['academicSession'] = academicSession;
     if (isActive != null) params['isActive'] = isActive;
     final response = await _dio.get('/admin/courses', queryParameters: params);
@@ -427,6 +453,7 @@ class ApiClient {
     String? role,
     String? status,
     String? branch,
+    int? year,
     int? semester,
     String? search,
     int page = 0,
@@ -436,6 +463,7 @@ class ApiClient {
     if (role != null && role.isNotEmpty) params['role'] = role;
     if (status != null && status.isNotEmpty) params['status'] = status;
     if (branch != null && branch.isNotEmpty) params['branch'] = branch;
+    if (year != null) params['year'] = year;
     if (semester != null) params['semester'] = semester;
     if (search != null && search.isNotEmpty) params['search'] = search;
     final response = await _dio.get('/admin/users', queryParameters: params);
@@ -478,6 +506,8 @@ class ApiClient {
     String? section,
     String? rollNo,
     String? fatherName,
+    String? employeeId,
+    int? year,
     int? semester,
   }) async {
     final response = await _dio.post('/admin/users', data: {
@@ -490,6 +520,8 @@ class ApiClient {
       if (section != null && section.isNotEmpty) 'section': section,
       if (rollNo != null && rollNo.isNotEmpty) 'rollNo': rollNo,
       if (fatherName != null && fatherName.isNotEmpty) 'fatherName': fatherName,
+      if (employeeId != null && employeeId.isNotEmpty) 'employeeId': employeeId,
+      if (year != null) 'year': year,
       if (semester != null) 'semester': semester,
     });
     return response.data;
@@ -504,6 +536,8 @@ class ApiClient {
     String? section,
     String? rollNo,
     String? fatherName,
+    String? employeeId,
+    int? year,
     int? semester,
   }) async {
     final response = await _dio.put('/admin/users/$userId', data: {
@@ -514,6 +548,8 @@ class ApiClient {
       if (section != null) 'section': section,
       if (rollNo != null) 'rollNo': rollNo,
       if (fatherName != null) 'fatherName': fatherName,
+      if (employeeId != null) 'employeeId': employeeId,
+      if (year != null) 'year': year,
       if (semester != null) 'semester': semester,
     });
     return response.data;
@@ -640,6 +676,19 @@ class ApiClient {
     return Map<String, dynamic>.from(response.data ?? {});
   }
 
+  Future<Map<String, dynamic>> checkStudentLocation({
+    required String sessionId,
+    required double latitude,
+    required double longitude,
+  }) async {
+    final response = await _dio.post('/scan/check-location', data: {
+      'sessionId': sessionId,
+      'latitude': latitude,
+      'longitude': longitude,
+    });
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
   Future<Map<String, dynamic>> manualMarkAttendance({
     required String sessionId,
     required String studentId,
@@ -687,6 +736,8 @@ class ApiClient {
     String? branch,
     String? section,
     String? rollNo,
+    String? employeeId,
+    int? year,
     int? semester,
     String? profilePhotoBase64,
     String? profilePhotoContentType,
@@ -699,6 +750,8 @@ class ApiClient {
       if (branch != null) 'branch': branch,
       if (section != null) 'section': section,
       if (rollNo != null) 'rollNo': rollNo,
+      if (employeeId != null) 'employeeId': employeeId,
+      if (year != null) 'year': year,
       if (semester != null) 'semester': semester,
       if (profilePhotoBase64 != null) 'profilePhotoBase64': profilePhotoBase64,
       if (profilePhotoContentType != null) 'profilePhotoContentType': profilePhotoContentType,

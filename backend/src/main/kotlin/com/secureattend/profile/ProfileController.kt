@@ -38,6 +38,8 @@ data class UpdateMyProfileRequest(
     val branch: String? = null,
     val section: String? = null,
     val rollNo: String? = null,
+    val employeeId: String? = null,
+    val year: Int? = null,
     val semester: Int? = null,
     val profilePhotoBase64: String? = null,
     val profilePhotoContentType: String? = null,
@@ -70,6 +72,8 @@ data class ProfileChangeItemResponse(
     val branch: String? = null,
     val section: String? = null,
     val rollNo: String? = null,
+    val employeeId: String? = null,
+    val year: Int? = null,
     val semester: Int? = null,
     val hasPhotoChange: Boolean = false,
     val removePhoto: Boolean = false,
@@ -102,6 +106,7 @@ class ProfileService(
     private val log = LoggerFactory.getLogger(javaClass)
     private val usernamePattern = Regex("^[a-zA-Z0-9_]{3,30}$")
     private val digitsPattern = Regex("^[0-9]+$")
+    private val employeeIdPattern = Regex("^[A-Za-z0-9][A-Za-z0-9._/-]{1,49}$")
     private val maxPhotoBytes = 2 * 1024 * 1024
 
     private data class ValidatedPhoto(
@@ -116,6 +121,8 @@ class ProfileService(
         val branch: String? = null,
         val section: String? = null,
         val rollNo: String? = null,
+        val employeeId: String? = null,
+        val year: Int? = null,
         val semester: Int? = null,
         val newPhoto: ValidatedPhoto? = null,
         val removePhoto: Boolean = false
@@ -127,6 +134,8 @@ class ProfileService(
                 branch != null ||
                 section != null ||
                 rollNo != null ||
+                employeeId != null ||
+                year != null ||
                 semester != null ||
                 newPhoto != null ||
                 removePhoto
@@ -188,6 +197,8 @@ class ProfileService(
                 branch = changes.branch,
                 section = changes.section,
                 rollNo = changes.rollNo,
+                employeeId = changes.employeeId,
+                year = changes.year,
                 semester = changes.semester,
                 hasPhotoChange = changes.newPhoto != null,
                 removePhoto = changes.removePhoto,
@@ -333,6 +344,12 @@ class ProfileService(
                     throw ResourceAlreadyExistsException("Username", nextUsername)
                 }
             }
+            req.employeeId?.takeIf { !it.equals(user.employeeId ?: "", ignoreCase = true) }?.let { nextEmpId ->
+                val owner = userRepository.findByEmployeeIdIgnoreCase(nextEmpId)
+                if (owner != null && owner.id != user.id) {
+                    throw ResourceAlreadyExistsException("Employee ID", nextEmpId)
+                }
+            }
             val pendingPhoto = if (req.hasPhotoChange) {
                 facePhotoRepository.findByPhotoTypeAndReferenceId(FacePhotoType.PROFILE_PENDING, reqId)
                     ?.let { ValidatedPhoto(it.imageBytes, it.contentType) }
@@ -348,6 +365,8 @@ class ProfileService(
                     branch = req.branch,
                     section = req.section,
                     rollNo = req.rollNo,
+                    employeeId = req.employeeId,
+                    year = req.year,
                     semester = req.semester,
                     newPhoto = pendingPhoto,
                     removePhoto = req.removePhoto && !req.hasPhotoChange
@@ -405,23 +424,52 @@ class ProfileService(
             }
         }
 
-        val nextFatherName = body.fatherName?.trim()?.let { trimmed ->
-            if (trimmed.isEmpty() && user.role != UserRole.ADMIN) {
-                throw ValidationException("fatherName", "Father's name cannot be blank")
+        val nextFatherName = if (user.role != UserRole.FACULTY) {
+            body.fatherName?.trim()?.let { trimmed ->
+                if (trimmed.isEmpty() && user.role != UserRole.ADMIN) {
+                    throw ValidationException("fatherName", "Father's name cannot be blank")
+                }
+                val currentVal = user.fatherName ?: ""
+                if (trimmed.isNotEmpty() && trimmed != currentVal) trimmed else null
             }
-            val currentVal = user.fatherName ?: ""
-            if (trimmed.isNotEmpty() && trimmed != currentVal) trimmed else null
+        } else {
+            null
         }
 
         var nextBranch: String? = null
         var nextSection: String? = null
         var nextRollNo: String? = null
+        var nextEmployeeId: String? = null
+        var nextYear: Int? = null
         var nextSemester: Int? = null
 
         if (user.role == UserRole.FACULTY || user.role == UserRole.STUDENT) {
             nextBranch = body.branch?.trim()?.let { trimmed ->
                 if (trimmed.isEmpty()) throw ValidationException("branch", "Branch / department cannot be blank")
                 if (trimmed != (user.branch ?: "")) trimmed else null
+            }
+        }
+
+        if (user.role == UserRole.FACULTY) {
+            nextEmployeeId = body.employeeId?.trim()?.let { trimmed ->
+                if (trimmed.isEmpty()) throw ValidationException("employeeId", "Employee ID cannot be blank")
+                if (!employeeIdPattern.matches(trimmed)) {
+                    throw ValidationException(
+                        "employeeId",
+                        "Employee ID must be 2-50 characters using letters, numbers, -, _, ., or /"
+                    )
+                }
+                if (!trimmed.equals(user.employeeId ?: "", ignoreCase = true)) {
+                    val existing = userRepository.findByEmployeeIdIgnoreCase(trimmed)
+                    if (existing != null && existing.id != user.id) {
+                        throw ResourceAlreadyExistsException("Employee ID", trimmed)
+                    }
+                    trimmed
+                } else if (trimmed != user.employeeId) {
+                    trimmed
+                } else {
+                    null
+                }
             }
         }
 
@@ -436,6 +484,10 @@ class ProfileService(
                     throw ValidationException("rollNo", "Roll number must contain digits only")
                 }
                 if (trimmed != (user.rollNo ?: "")) trimmed else null
+            }
+            nextYear = body.year?.let { yr ->
+                if (yr !in 1..4) throw ValidationException("year", "Year must be between 1 and 4")
+                if (yr != user.year) yr else null
             }
             nextSemester = body.semester?.let { sem ->
                 if (sem !in 1..8) throw ValidationException("semester", "Semester must be between 1 and 8")
@@ -455,6 +507,8 @@ class ProfileService(
             branch = nextBranch,
             section = nextSection,
             rollNo = nextRollNo,
+            employeeId = nextEmployeeId,
+            year = nextYear,
             semester = nextSemester,
             newPhoto = newPhoto,
             removePhoto = removePhoto
@@ -545,13 +599,19 @@ class ProfileService(
         val now = Instant.now()
         changes.fullName?.let { user.fullName = it }
         changes.username?.let { user.username = it }
-        changes.fatherName?.let { user.fatherName = it }
+        if (user.role != UserRole.FACULTY) {
+            changes.fatherName?.let { user.fatherName = it }
+        }
+        if (user.role == UserRole.FACULTY) {
+            changes.employeeId?.let { user.employeeId = it }
+        }
         if (user.role == UserRole.FACULTY || user.role == UserRole.STUDENT) {
             changes.branch?.let { user.branch = it }
         }
         if (user.role == UserRole.STUDENT) {
             changes.section?.let { user.section = it }
             changes.rollNo?.let { user.rollNo = it }
+            changes.year?.let { user.year = it }
             changes.semester?.let { user.semester = it }
         }
         val uid = user.id!!
@@ -594,6 +654,8 @@ class ProfileService(
         section = section,
         rollNo = rollNo,
         fatherName = fatherName,
+        employeeId = employeeId,
+        year = year,
         semester = semester,
         profilePhotoVersion = profilePhotoUpdatedAt?.toEpochMilli(),
         createdAt = createdAt
@@ -603,10 +665,16 @@ class ProfileService(
         val diffs = buildList {
             fullName?.let { add(FieldDiff("fullName", "Full Name", user.fullName, it)) }
             username?.let { add(FieldDiff("username", "Username", user.username, it)) }
-            fatherName?.let { add(FieldDiff("fatherName", "Father's Name", user.fatherName, it)) }
+            if (targetRole != UserRole.FACULTY) {
+                fatherName?.let { add(FieldDiff("fatherName", "Father's Name", user.fatherName, it)) }
+            }
+            if (targetRole == UserRole.FACULTY) {
+                employeeId?.let { add(FieldDiff("employeeId", "Employee ID", user.employeeId, it)) }
+            }
             branch?.let { add(FieldDiff("branch", if (targetRole == UserRole.FACULTY) "Department" else "Branch", user.branch, it)) }
             section?.let { add(FieldDiff("section", "Section", user.section, it)) }
             rollNo?.let { add(FieldDiff("rollNo", "Roll No", user.rollNo, it)) }
+            year?.let { add(FieldDiff("year", "Year", user.year?.let { y -> "Year $y" }, "Year $it")) }
             semester?.let { add(FieldDiff("semester", "Semester", user.semester?.toString(), it.toString())) }
             if (hasPhotoChange) {
                 add(
@@ -636,6 +704,8 @@ class ProfileService(
             branch = branch,
             section = section,
             rollNo = rollNo,
+            employeeId = employeeId,
+            year = year,
             semester = semester,
             hasPhotoChange = hasPhotoChange,
             removePhoto = removePhoto,

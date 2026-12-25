@@ -1,8 +1,32 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/api/api_client.dart';
 import '../../../../core/theme/app_theme.dart';
+
+String _friendlyErrorMessage(Object e) {
+  if (e is DioException) {
+    final data = e.response?.data;
+    if (data is Map && data['message'] != null && data['message'].toString().trim().isNotEmpty) {
+      return data['message'].toString();
+    }
+    final status = e.response?.statusCode;
+    if (status == 401) {
+      return 'Your session has expired. Please sign in again.';
+    }
+    if (status == 403) {
+      return 'Access denied. Please verify your admin session and sign in again if needed.';
+    }
+    if (e.type == DioExceptionType.connectionError || e.type == DioExceptionType.connectionTimeout) {
+      return 'Could not reach the backend server. Please verify it is running.';
+    }
+    if (e.message != null && e.message!.trim().isNotEmpty) {
+      return e.message!;
+    }
+  }
+  return e.toString().replaceFirst('Exception: ', '');
+}
 
 /// Modern SaaS/ERP modal dialog for registering or editing a Student, Faculty, or Admin account.
 /// When [lockRole] is true, the dialog scopes strictly to [initialRole] (no role-switcher chips).
@@ -33,20 +57,24 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
   late final TextEditingController _emailController;
   late final TextEditingController _fatherNameController;
   late final TextEditingController _rollNoController;
+  late final TextEditingController _employeeIdController;
   final _passwordController = TextEditingController();
 
   late String _role;
   String? _selectedBranch;
   String? _selectedSection;
+  int? _selectedYear;
   int? _selectedSemester;
   bool _obscurePassword = true;
   bool _submitting = false;
   String? _errorMessage;
 
   static const _sections = ['A', 'B', 'C', 'D'];
+  static const _years = [1, 2, 3, 4];
 
   bool get _isEditing => widget.existingUser != null;
   bool get _isStudent => _role == 'STUDENT';
+  bool get _isFaculty => _role == 'FACULTY';
   bool get _isAdmin => _role == 'ADMIN';
 
   @override
@@ -59,12 +87,16 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
     _emailController = TextEditingController(text: u?['email'] as String? ?? '');
     _fatherNameController = TextEditingController(text: u?['fatherName'] as String? ?? '');
     _rollNoController = TextEditingController(text: u?['rollNo'] as String? ?? '');
+    _employeeIdController = TextEditingController(text: u?['employeeId'] as String? ?? '');
 
     final rawBranch = u?['branch'] as String?;
     _selectedBranch = (rawBranch != null && widget.branches.contains(rawBranch)) ? rawBranch : null;
 
     final rawSection = u?['section'] as String?;
     _selectedSection = (rawSection != null && _sections.contains(rawSection)) ? rawSection : null;
+
+    final rawYear = (u?['year'] as num?)?.toInt();
+    _selectedYear = (rawYear != null && rawYear >= 1 && rawYear <= 4) ? rawYear : null;
 
     final rawSem = (u?['semester'] as num?)?.toInt();
     _selectedSemester = (rawSem != null && rawSem >= 1 && rawSem <= 8) ? rawSem : null;
@@ -77,6 +109,7 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
     _emailController.dispose();
     _fatherNameController.dispose();
     _rollNoController.dispose();
+    _employeeIdController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
@@ -158,6 +191,10 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
           rollNo: _isStudent && _rollNoController.text.trim().isNotEmpty
               ? _rollNoController.text.trim()
               : null,
+          employeeId: _isFaculty && _employeeIdController.text.trim().isNotEmpty
+              ? _employeeIdController.text.trim()
+              : null,
+          year: _isStudent ? _selectedYear : null,
           semester: _isStudent ? _selectedSemester : null,
         );
       } else {
@@ -175,6 +212,8 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
           fatherName: _isStudent && _fatherNameController.text.trim().isNotEmpty
               ? _fatherNameController.text.trim()
               : null,
+          employeeId: _isFaculty ? _employeeIdController.text.trim() : null,
+          year: _isStudent ? _selectedYear : null,
           semester: _isStudent ? _selectedSemester : null,
         );
       }
@@ -196,7 +235,7 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
       if (mounted) {
         setState(() {
           _submitting = false;
-          _errorMessage = e.toString().replaceFirst('Exception: ', '');
+          _errorMessage = _friendlyErrorMessage(e);
         });
       }
     }
@@ -210,7 +249,10 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
     return Dialog(
       backgroundColor: AppTheme.cardLight,
       surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: MediaQuery.sizeOf(context).width < 600 ? 10 : 20,
+        vertical: MediaQuery.sizeOf(context).width < 600 ? 14 : 24,
+      ),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
@@ -419,9 +461,18 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
                                   ),
                           ),
 
-                          if (!_isEditing && !_isAdmin && !_isStudent) ...[
-                            const SizedBox(height: 14),
-                            _buildBranchField(),
+                          if (_isFaculty) ...[
+                            const SizedBox(height: 20),
+                            const _SectionHeading(label: 'EMPLOYMENT DETAILS'),
+                            const SizedBox(height: 10),
+                            if (!_isEditing)
+                              _responsivePair(
+                                twoCol: twoCol,
+                                left: _buildEmployeeIdField(),
+                                right: _buildBranchField(),
+                              )
+                            else
+                              _buildEmployeeIdField(),
                           ],
 
                           if (_isStudent) ...[
@@ -431,6 +482,7 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
                             _responsivePair(
                               twoCol: twoCol,
                               left: TextFormField(
+                                key: const ValueKey('admin_user_roll_no'),
                                 controller: _rollNoController,
                                 keyboardType: TextInputType.number,
                                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -447,6 +499,7 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
                                 },
                               ),
                               right: TextFormField(
+                                key: const ValueKey('admin_user_father_name'),
                                 controller: _fatherNameController,
                                 textCapitalization: TextCapitalization.words,
                                 decoration: const InputDecoration(
@@ -459,78 +512,39 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
                               ),
                             ),
                             const SizedBox(height: 14),
-                            twoCol
-                                ? Row(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      if (!_isEditing) ...[
-                                        Expanded(flex: 2, child: _buildBranchField()),
+                            if (!_isEditing) ...[
+                              _responsivePair(
+                                twoCol: twoCol,
+                                left: _buildBranchField(),
+                                right: _buildYearField(),
+                              ),
+                              const SizedBox(height: 14),
+                              _responsivePair(
+                                twoCol: twoCol,
+                                left: _buildSemesterField(),
+                                right: _buildSectionField(),
+                              ),
+                            ] else
+                              twoCol
+                                  ? Row(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(child: _buildYearField()),
                                         const SizedBox(width: 12),
+                                        Expanded(child: _buildSemesterField()),
+                                        const SizedBox(width: 12),
+                                        Expanded(child: _buildSectionField()),
                                       ],
-                                      Expanded(
-                                        child: DropdownButtonFormField<int>(
-                                          initialValue: _selectedSemester,
-                                          decoration: const InputDecoration(
-                                            labelText: 'Semester *',
-                                            prefixIcon: Icon(Icons.school_outlined, size: 19),
-                                          ),
-                                          items: [1, 2, 3, 4, 5, 6, 7, 8]
-                                              .map((s) => DropdownMenuItem(value: s, child: Text('Sem $s')))
-                                              .toList(),
-                                          onChanged: (val) => setState(() => _selectedSemester = val),
-                                          validator: (v) => v == null ? 'Select' : null,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: DropdownButtonFormField<String>(
-                                          initialValue: _selectedSection,
-                                          decoration: const InputDecoration(
-                                            labelText: 'Section *',
-                                            prefixIcon: Icon(Icons.group_outlined, size: 19),
-                                          ),
-                                          items: _sections
-                                              .map((s) => DropdownMenuItem(value: s, child: Text('Sec $s')))
-                                              .toList(),
-                                          onChanged: (val) => setState(() => _selectedSection = val),
-                                          validator: (v) => v == null ? 'Select' : null,
-                                        ),
-                                      ),
-                                    ],
-                                  )
-                                : Column(
-                                    children: [
-                                      if (!_isEditing) ...[
-                                        _buildBranchField(),
+                                    )
+                                  : Column(
+                                      children: [
+                                        _buildYearField(),
                                         const SizedBox(height: 14),
+                                        _buildSemesterField(),
+                                        const SizedBox(height: 14),
+                                        _buildSectionField(),
                                       ],
-                                      DropdownButtonFormField<int>(
-                                        initialValue: _selectedSemester,
-                                        decoration: const InputDecoration(
-                                          labelText: 'Semester *',
-                                          prefixIcon: Icon(Icons.school_outlined, size: 19),
-                                        ),
-                                        items: [1, 2, 3, 4, 5, 6, 7, 8]
-                                            .map((s) => DropdownMenuItem(value: s, child: Text('Semester $s')))
-                                            .toList(),
-                                        onChanged: (val) => setState(() => _selectedSemester = val),
-                                        validator: (v) => v == null ? 'Select semester' : null,
-                                      ),
-                                      const SizedBox(height: 14),
-                                      DropdownButtonFormField<String>(
-                                        initialValue: _selectedSection,
-                                        decoration: const InputDecoration(
-                                          labelText: 'Section *',
-                                          prefixIcon: Icon(Icons.group_outlined, size: 19),
-                                        ),
-                                        items: _sections
-                                            .map((s) => DropdownMenuItem(value: s, child: Text('Section $s')))
-                                            .toList(),
-                                        onChanged: (val) => setState(() => _selectedSection = val),
-                                        validator: (v) => v == null ? 'Select section' : null,
-                                      ),
-                                    ],
-                                  ),
+                                    ),
                           ],
                         ],
                       );
@@ -576,6 +590,81 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildEmployeeIdField() {
+    return TextFormField(
+      key: const ValueKey('admin_user_employee_id'),
+      controller: _employeeIdController,
+      textCapitalization: TextCapitalization.characters,
+      decoration: const InputDecoration(
+        labelText: 'Employee ID *',
+        hintText: 'e.g. EMP-1042 (college-assigned)',
+        prefixIcon: Icon(Icons.badge_outlined, size: 19),
+      ),
+      validator: (v) {
+        final val = v?.trim() ?? '';
+        if (val.isEmpty) return 'Employee ID is required';
+        if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._/-]{1,49}$').hasMatch(val)) {
+          return '2-50 chars (letters, digits, -, _, ., /)';
+        }
+        return null;
+      },
+    );
+  }
+
+  Widget _buildYearField() {
+    return DropdownButtonFormField<int>(
+      key: ValueKey('admin_user_year_${_selectedYear ?? 'none'}'),
+      initialValue: _selectedYear,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: 'Year *',
+        prefixIcon: Icon(Icons.calendar_today_outlined, size: 18),
+      ),
+      items: _years
+          .map((y) => DropdownMenuItem(value: y, child: Text('Year $y', overflow: TextOverflow.ellipsis)))
+          .toList(),
+      onChanged: (val) => setState(() => _selectedYear = val),
+      validator: (v) => v == null ? 'Select year' : null,
+    );
+  }
+
+  Widget _buildSemesterField() {
+    return DropdownButtonFormField<int>(
+      initialValue: _selectedSemester,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: 'Semester *',
+        prefixIcon: Icon(Icons.school_outlined, size: 19),
+      ),
+      items: [1, 2, 3, 4, 5, 6, 7, 8]
+          .map((s) => DropdownMenuItem(value: s, child: Text('Sem $s', overflow: TextOverflow.ellipsis)))
+          .toList(),
+      onChanged: (val) => setState(() {
+        _selectedSemester = val;
+        if (_selectedYear == null && val != null) {
+          _selectedYear = ((val + 1) ~/ 2).clamp(1, 4);
+        }
+      }),
+      validator: (v) => v == null ? 'Select semester' : null,
+    );
+  }
+
+  Widget _buildSectionField() {
+    return DropdownButtonFormField<String>(
+      initialValue: _selectedSection,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: 'Section *',
+        prefixIcon: Icon(Icons.group_outlined, size: 19),
+      ),
+      items: _sections
+          .map((s) => DropdownMenuItem(value: s, child: Text('Sec $s', overflow: TextOverflow.ellipsis)))
+          .toList(),
+      onChanged: (val) => setState(() => _selectedSection = val),
+      validator: (v) => v == null ? 'Select section' : null,
     );
   }
 
@@ -643,6 +732,7 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
   String? _selectedBranch;
   late int _selectedYear;
   late int _selectedSemester;
+  String? _selectedSection;
   String? _selectedFacultyId;
   late String _selectedCourseType;
   late bool _isActive;
@@ -650,6 +740,7 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
   String? _errorMessage;
 
   static const _courseTypes = ['CORE', 'ELECTIVE', 'LAB', 'PROJECT', 'SEMINAR'];
+  static const _sections = ['A', 'B', 'C', 'D'];
 
   bool get _isEditing => widget.existingCourse != null;
 
@@ -666,6 +757,8 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
     _selectedBranch = widget.branches.contains(rawBranch) ? rawBranch : null;
     _selectedYear = (c?['year'] as num?)?.toInt() ?? 3;
     _selectedSemester = (c?['semester'] as num?)?.toInt() ?? 6;
+    final rawSection = (c?['section'] as String?)?.trim().toUpperCase();
+    _selectedSection = (rawSection != null && rawSection.isNotEmpty) ? rawSection : null;
 
     final rawFacultyId = c?['facultyId'] as String?;
     final hasFaculty = rawFacultyId != null && widget.facultyUsers.any((f) => f['id'] == rawFacultyId);
@@ -702,6 +795,7 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
           branch: _selectedBranch,
           year: _selectedYear,
           semester: _selectedSemester,
+          section: _selectedSection,
           facultyId: _selectedFacultyId,
           academicSession: _sessionController.text.trim(),
           courseType: _selectedCourseType,
@@ -715,6 +809,7 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
           branch: _selectedBranch,
           year: _selectedYear,
           semester: _selectedSemester,
+          section: _selectedSection,
           facultyId: _selectedFacultyId,
           academicSession: _sessionController.text.trim(),
           courseType: _selectedCourseType,
@@ -736,7 +831,7 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
       if (mounted) {
         setState(() {
           _submitting = false;
-          _errorMessage = e.toString().replaceFirst('Exception: ', '');
+          _errorMessage = _friendlyErrorMessage(e);
         });
       }
     }
@@ -748,7 +843,10 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
     return Dialog(
       backgroundColor: AppTheme.cardLight,
       surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: MediaQuery.sizeOf(context).width < 600 ? 10 : 20,
+        vertical: MediaQuery.sizeOf(context).width < 600 ? 14 : 24,
+      ),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
@@ -868,20 +966,49 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
                             flex: 2,
                             child: DropdownButtonFormField<String>(
                               initialValue: _selectedBranch,
+                              isExpanded: true,
                               decoration: const InputDecoration(
                                 labelText: 'Branch / Department',
                                 prefixIcon: Icon(Icons.account_tree_outlined, size: 19),
                               ),
-                              items: widget.branches.map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
+                              items: widget.branches.map((b) => DropdownMenuItem(value: b, child: Text(b, overflow: TextOverflow.ellipsis))).toList(),
                               onChanged: (val) => setState(() => _selectedBranch = val),
                             ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
+                            child: DropdownButtonFormField<String>(
+                              key: ValueKey('course_section_${_selectedSection ?? 'none'}'),
+                              initialValue: _selectedSection,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Section *',
+                                prefixIcon: Icon(Icons.group_outlined, size: 18),
+                              ),
+                              items: {
+                                ..._sections,
+                                if (_selectedSection != null && _selectedSection!.isNotEmpty) _selectedSection!,
+                              }
+                                  .map((sec) => DropdownMenuItem(value: sec, child: Text('Sec $sec', overflow: TextOverflow.ellipsis)))
+                                  .toList(),
+                              onChanged: (val) => setState(() => _selectedSection = val),
+                              validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
                             child: DropdownButtonFormField<int>(
                               initialValue: _selectedYear,
-                              decoration: const InputDecoration(labelText: 'Year'),
-                              items: [1, 2, 3, 4].map((y) => DropdownMenuItem(value: y, child: Text('Yr $y'))).toList(),
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Year',
+                                prefixIcon: Icon(Icons.calendar_today_outlined, size: 18),
+                              ),
+                              items: [1, 2, 3, 4].map((y) => DropdownMenuItem(value: y, child: Text('Yr $y', overflow: TextOverflow.ellipsis))).toList(),
                               onChanged: (val) => setState(() => _selectedYear = val ?? 3),
                             ),
                           ),
@@ -889,9 +1016,13 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
                           Expanded(
                             child: DropdownButtonFormField<int>(
                               initialValue: _selectedSemester,
-                              decoration: const InputDecoration(labelText: 'Sem'),
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Sem',
+                                prefixIcon: Icon(Icons.school_outlined, size: 18),
+                              ),
                               items: [1, 2, 3, 4, 5, 6, 7, 8]
-                                  .map((s) => DropdownMenuItem(value: s, child: Text('Sem $s')))
+                                  .map((s) => DropdownMenuItem(value: s, child: Text('Sem $s', overflow: TextOverflow.ellipsis)))
                                   .toList(),
                               onChanged: (val) => setState(() => _selectedSemester = val ?? 6),
                             ),
@@ -931,11 +1062,12 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
                           Expanded(
                             child: DropdownButtonFormField<String>(
                               initialValue: _selectedCourseType,
+                              isExpanded: true,
                               decoration: const InputDecoration(
                                 labelText: 'Course Type',
                                 prefixIcon: Icon(Icons.category_outlined, size: 19),
                               ),
-                              items: _courseTypes.map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+                              items: _courseTypes.map((t) => DropdownMenuItem(value: t, child: Text(t, overflow: TextOverflow.ellipsis))).toList(),
                               onChanged: (val) => setState(() => _selectedCourseType = val ?? 'CORE'),
                             ),
                           ),

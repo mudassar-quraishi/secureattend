@@ -20,6 +20,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
 import org.springframework.http.HttpStatus
+import org.springframework.messaging.simp.SimpMessagingTemplate
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.bind.annotation.*
 import java.time.Instant
@@ -58,13 +59,24 @@ data class AttendanceSummary(
     val total: Long
 )
 
+data class UpdateSessionSettingsRequest(
+    val geofenceLat: Double? = null,
+    val geofenceLon: Double? = null,
+    @field:Min(10) @field:Max(1000) val geofenceRadiusMeters: Int? = null,
+    @field:Min(5) @field:Max(60) val qrRotationSeconds: Int? = null
+)
+
 data class SessionListItem(
     val id: UUID,
     val courseCode: String,
     val courseName: String,
     val status: SessionStatus,
     val startedAt: Instant,
-    val attendanceCount: Long
+    val attendanceCount: Long,
+    val geofenceLat: Double,
+    val geofenceLon: Double,
+    val geofenceRadiusMeters: Int,
+    val qrRotationSeconds: Int
 )
 
 // ---- Controller ----
@@ -76,7 +88,8 @@ class SessionController(
     private val courseRepository: CourseRepository,
     private val scanRepository: ScanRepository,
     private val userRepository: UserRepository,
-    private val qrTokenService: QrTokenService
+    private val qrTokenService: QrTokenService,
+    private val messagingTemplate: SimpMessagingTemplate
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -177,6 +190,69 @@ class SessionController(
     }
 
     /**
+     * Update QR rotation interval and/or geofencing settings for an active session.
+     * Applies immediately to subsequent verification attempts without disrupting already-marked students.
+     */
+    @PatchMapping("/{sessionId}/settings")
+    fun updateSessionSettings(
+        @PathVariable sessionId: UUID,
+        @Valid @RequestBody request: UpdateSessionSettingsRequest
+    ): SessionResponse {
+        val session = sessionRepository.findById(sessionId)
+            .orElseThrow { ResourceNotFoundException("Session", sessionId.toString()) }
+
+        verifySessionOwnership(session)
+
+        if (session.status == SessionStatus.CLOSED) {
+            throw SessionClosedException(sessionId.toString())
+        }
+
+        if (request.geofenceLat != null) {
+            if (!request.geofenceLat.isFinite() || request.geofenceLat !in -90.0..90.0) {
+                throw ValidationException("geofenceLat", "Latitude must be between -90 and 90")
+            }
+            session.geofenceLat = request.geofenceLat
+        }
+        if (request.geofenceLon != null) {
+            if (!request.geofenceLon.isFinite() || request.geofenceLon !in -180.0..180.0) {
+                throw ValidationException("geofenceLon", "Longitude must be between -180 and 180")
+            }
+            session.geofenceLon = request.geofenceLon
+        }
+        if (request.geofenceRadiusMeters != null) {
+            session.geofenceRadiusMeters = request.geofenceRadiusMeters
+        }
+        val rotationChanged = request.qrRotationSeconds != null &&
+            request.qrRotationSeconds != session.qrRotationSeconds
+        if (request.qrRotationSeconds != null) {
+            session.qrRotationSeconds = request.qrRotationSeconds
+        }
+
+        val saved = sessionRepository.save(session)
+        if (rotationChanged) {
+            qrTokenService.updateRotationInterval(sessionId, saved.qrRotationSeconds)
+        }
+
+        messagingTemplate.convertAndSend(
+            "/topic/session/$sessionId/settings",
+            mapOf(
+                "sessionId" to sessionId.toString(),
+                "geofenceLat" to saved.geofenceLat,
+                "geofenceLon" to saved.geofenceLon,
+                "geofenceRadiusMeters" to saved.geofenceRadiusMeters,
+                "qrRotationSeconds" to saved.qrRotationSeconds
+            )
+        )
+
+        val course = courseRepository.findById(saved.courseId).orElse(null)
+        log.info(
+            "Session settings updated: {} (rotation={}s, radius={}m, lat={}, lon={})",
+            sessionId, saved.qrRotationSeconds, saved.geofenceRadiusMeters, saved.geofenceLat, saved.geofenceLon
+        )
+        return saved.toResponse(course?.code, course?.name, includeAttendance = true)
+    }
+
+    /**
      * FR-6: Returns the current QR token for a session (REST polling fallback / Display Mode bootstrap).
      */
     @GetMapping("/{sessionId}/qr-token")
@@ -190,15 +266,15 @@ class SessionController(
             throw SessionClosedException(sessionId.toString())
         }
 
-        val token = qrTokenService.getCurrentToken(sessionId)
-        if (token.isEmpty()) {
-            throw ResourceNotFoundException("QR token for active session", sessionId.toString())
-        }
+        val info = qrTokenService.getCurrentQrInfo(sessionId)
+            ?: throw ResourceNotFoundException("QR token for active session", sessionId.toString())
 
         return mapOf(
-            "token" to token,
-            "rotationSeconds" to session.qrRotationSeconds,
-            "expiresAt" to (System.currentTimeMillis() / 1000 + session.qrRotationSeconds + 5)
+            "token" to info.token,
+            "qrId" to info.qrId,
+            "rotationSeconds" to info.rotationSeconds,
+            "expiresAt" to info.expiresAt,
+            "sequenceNumber" to info.sequenceNumber
         )
     }
 
@@ -247,7 +323,11 @@ class SessionController(
                 courseName = course?.name ?: "N/A",
                 status = session.status,
                 startedAt = session.startedAt,
-                attendanceCount = scanRepository.countTotal(session.id)
+                attendanceCount = scanRepository.countTotal(session.id),
+                geofenceLat = session.geofenceLat,
+                geofenceLon = session.geofenceLon,
+                geofenceRadiusMeters = session.geofenceRadiusMeters,
+                qrRotationSeconds = session.qrRotationSeconds
             )
         }
     }

@@ -35,6 +35,7 @@ class _ProfileEditDialogState extends ConsumerState<ProfileEditDialog> {
   final _usernameCtrl = TextEditingController();
   final _fatherCtrl = TextEditingController();
   final _rollCtrl = TextEditingController();
+  final _employeeIdCtrl = TextEditingController();
 
   static const List<String> _defaultBranches = [
     'CSE',
@@ -50,6 +51,7 @@ class _ProfileEditDialogState extends ConsumerState<ProfileEditDialog> {
     'MTech',
   ];
   static const List<String> _sections = ['A', 'B', 'C', 'D'];
+  static const List<int> _years = [1, 2, 3, 4];
   static const List<int> _semesters = [1, 2, 3, 4, 5, 6, 7, 8];
 
   static const int _maxPhotoBytes = 2 * 1024 * 1024;
@@ -68,6 +70,7 @@ class _ProfileEditDialogState extends ConsumerState<ProfileEditDialog> {
 
   String? _selectedBranch;
   String? _selectedSection;
+  int? _selectedYear;
   int? _selectedSemester;
 
   @override
@@ -82,6 +85,7 @@ class _ProfileEditDialogState extends ConsumerState<ProfileEditDialog> {
     _usernameCtrl.dispose();
     _fatherCtrl.dispose();
     _rollCtrl.dispose();
+    _employeeIdCtrl.dispose();
     super.dispose();
   }
 
@@ -131,8 +135,11 @@ class _ProfileEditDialogState extends ConsumerState<ProfileEditDialog> {
     _usernameCtrl.text = user['username'] as String? ?? '';
     _fatherCtrl.text = user['fatherName'] as String? ?? '';
     _rollCtrl.text = user['rollNo'] as String? ?? '';
+    _employeeIdCtrl.text = user['employeeId'] as String? ?? '';
     _selectedBranch = user['branch'] as String?;
     _selectedSection = user['section'] as String?;
+    final yr = user['year'];
+    _selectedYear = yr is int ? yr : (yr is num ? yr.toInt() : null);
     final sem = user['semester'];
     _selectedSemester = sem is int ? sem : (sem is num ? sem.toInt() : null);
   }
@@ -252,10 +259,12 @@ class _ProfileEditDialogState extends ConsumerState<ProfileEditDialog> {
       final res = await api.updateMyProfile(
         fullName: _nameCtrl.text.trim(),
         username: _usernameCtrl.text.trim().isNotEmpty ? _usernameCtrl.text.trim().toLowerCase() : null,
-        fatherName: _fatherCtrl.text.trim().isNotEmpty ? _fatherCtrl.text.trim() : null,
+        fatherName: _isFaculty ? null : (_fatherCtrl.text.trim().isNotEmpty ? _fatherCtrl.text.trim() : null),
         branch: (_isFaculty || _isStudent) ? _selectedBranch : null,
         section: _isStudent ? _selectedSection : null,
         rollNo: (_isStudent && _rollCtrl.text.trim().isNotEmpty) ? _rollCtrl.text.trim() : null,
+        employeeId: (_isFaculty && _employeeIdCtrl.text.trim().isNotEmpty) ? _employeeIdCtrl.text.trim() : null,
+        year: _isStudent ? _selectedYear : null,
         semester: _isStudent ? _selectedSemester : null,
         profilePhotoBase64: _pickedPhotoBytes != null ? base64Encode(_pickedPhotoBytes!) : null,
         profilePhotoContentType: _pickedPhotoContentType,
@@ -336,12 +345,17 @@ class _ProfileEditDialogState extends ConsumerState<ProfileEditDialog> {
             ? 'Faculty profile updates require Administrator approval before taking effect.'
             : 'Student profile updates require approval from an assigned Faculty member or an Administrator.';
 
+    final compact = MediaQuery.sizeOf(context).width < 600;
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      insetPadding: EdgeInsets.symmetric(horizontal: compact ? 10 : 24, vertical: compact ? 14 : 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(compact ? 14 : 18)),
       backgroundColor: Colors.white,
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 580, maxHeight: 700),
+        constraints: BoxConstraints(
+          maxWidth: 580,
+          maxHeight: MediaQuery.sizeOf(context).height * (compact ? 0.92 : 0.88),
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -677,20 +691,40 @@ class _ProfileEditDialogState extends ConsumerState<ProfileEditDialog> {
                             ),
                             const SizedBox(width: 12),
                             Expanded(
-                              child: TextFormField(
-                                controller: _fatherCtrl,
-                                textCapitalization: TextCapitalization.words,
-                                decoration: const InputDecoration(
-                                  labelText: "Father's Name",
-                                  prefixIcon: Icon(Icons.family_restroom_outlined, size: 18),
-                                ),
-                                validator: (v) {
-                                  if (!_isAdmin && (v == null || v.trim().isEmpty)) {
-                                    return "Father's name is required";
-                                  }
-                                  return null;
-                                },
-                              ),
+                              child: _isFaculty
+                                  ? TextFormField(
+                                      key: const ValueKey('profile_employee_id'),
+                                      controller: _employeeIdCtrl,
+                                      textCapitalization: TextCapitalization.characters,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Employee ID *',
+                                        hintText: 'e.g. EMP-1042',
+                                        prefixIcon: Icon(Icons.badge_outlined, size: 18),
+                                      ),
+                                      validator: (v) {
+                                        final val = v?.trim() ?? '';
+                                        if (val.isEmpty) return 'Employee ID is required';
+                                        if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._/-]{1,49}$').hasMatch(val)) {
+                                          return '2-50 chars (letters, digits, -, _, ., /)';
+                                        }
+                                        return null;
+                                      },
+                                    )
+                                  : TextFormField(
+                                      key: const ValueKey('profile_father_name'),
+                                      controller: _fatherCtrl,
+                                      textCapitalization: TextCapitalization.words,
+                                      decoration: const InputDecoration(
+                                        labelText: "Father's Name",
+                                        prefixIcon: Icon(Icons.family_restroom_outlined, size: 18),
+                                      ),
+                                      validator: (v) {
+                                        if (!_isAdmin && (v == null || v.trim().isEmpty)) {
+                                          return "Father's name is required";
+                                        }
+                                        return null;
+                                      },
+                                    ),
                             ),
                           ],
                         ),
@@ -732,15 +766,38 @@ class _ProfileEditDialogState extends ConsumerState<ProfileEditDialog> {
                             children: [
                               Expanded(
                                 child: DropdownButtonFormField<int>(
+                                  key: ValueKey('profile_year_${_selectedYear ?? 'none'}'),
+                                  initialValue: _years.contains(_selectedYear) ? _selectedYear : null,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Year *',
+                                    prefixIcon: Icon(Icons.school_outlined, size: 17),
+                                  ),
+                                  items: _years
+                                      .map((y) => DropdownMenuItem(value: y, child: Text('Year $y', overflow: TextOverflow.ellipsis)))
+                                      .toList(),
+                                  onChanged: (v) => setState(() => _selectedYear = v),
+                                  validator: (v) => v == null ? 'Required' : null,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: DropdownButtonFormField<int>(
                                   initialValue: _semesters.contains(_selectedSemester) ? _selectedSemester : null,
+                                  isExpanded: true,
                                   decoration: const InputDecoration(
                                     labelText: 'Semester *',
                                     prefixIcon: Icon(Icons.calendar_today_outlined, size: 17),
                                   ),
                                   items: _semesters
-                                      .map((s) => DropdownMenuItem(value: s, child: Text('Sem $s')))
+                                      .map((s) => DropdownMenuItem(value: s, child: Text('Sem $s', overflow: TextOverflow.ellipsis)))
                                       .toList(),
-                                  onChanged: (v) => setState(() => _selectedSemester = v),
+                                  onChanged: (v) => setState(() {
+                                    _selectedSemester = v;
+                                    if (_selectedYear == null && v != null) {
+                                      _selectedYear = ((v + 1) ~/ 2).clamp(1, 4);
+                                    }
+                                  }),
                                   validator: (v) => v == null ? 'Required' : null,
                                 ),
                               ),
@@ -748,12 +805,13 @@ class _ProfileEditDialogState extends ConsumerState<ProfileEditDialog> {
                               Expanded(
                                 child: DropdownButtonFormField<String>(
                                   initialValue: sectionOptions.contains(_selectedSection) ? _selectedSection : null,
+                                  isExpanded: true,
                                   decoration: const InputDecoration(
                                     labelText: 'Section *',
                                     prefixIcon: Icon(Icons.grid_view_rounded, size: 17),
                                   ),
                                   items: sectionOptions
-                                      .map((sec) => DropdownMenuItem(value: sec, child: Text('Section $sec')))
+                                      .map((sec) => DropdownMenuItem(value: sec, child: Text('Sec $sec', overflow: TextOverflow.ellipsis)))
                                       .toList(),
                                   onChanged: (v) => setState(() => _selectedSection = v),
                                   validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
@@ -874,14 +932,16 @@ class ErpProfileChangeRequestsCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+            padding: EdgeInsets.symmetric(horizontal: isMobileViewport(context) ? 14 : 18, vertical: 14),
             child: Row(
               children: [
                 const Icon(Icons.manage_accounts_outlined, color: AppTheme.kietOrange, size: 20),
                 const SizedBox(width: 10),
-                Text(
-                  '$title (${requests.length})',
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                Expanded(
+                  child: Text(
+                    '$title (${requests.length})',
+                    style: TextStyle(fontSize: isMobileViewport(context) ? 14 : 15, fontWeight: FontWeight.w700),
+                  ),
                 ),
               ],
             ),

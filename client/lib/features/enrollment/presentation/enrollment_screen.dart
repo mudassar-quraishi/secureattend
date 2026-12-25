@@ -62,26 +62,31 @@ class _EnrollmentScreenState extends ConsumerState<EnrollmentScreen> {
       const ErpNavItem(
         id: 'dashboard',
         label: 'Academic Dashboard',
+        shortLabel: 'Dashboard',
         icon: Icons.dashboard_outlined,
       ),
       const ErpNavItem(
         id: 'scan',
         label: 'Mark Attendance',
+        shortLabel: 'Scan',
         icon: Icons.qr_code_scanner_rounded,
       ),
       ErpNavItem(
         id: 'setup',
         label: 'Biometric & Device ID',
+        shortLabel: 'Setup',
         icon: Icons.verified_user_outlined,
         badge: allComplete ? 'Done' : '$completedSteps/2',
         badgeColor: allComplete ? AppTheme.successColor : AppTheme.kietOrange,
       ),
     ];
 
+    final compact = isMobileViewport(context);
+
     return ErpShell(
       portalTitle: 'Student Portal',
       breadcrumb: 'KIET SecureAttend Student / Biometric & Device ID',
-      pageTitle: 'Biometric & Device Setup',
+      pageTitle: compact ? 'Setup' : 'Biometric & Device Setup',
       navItems: navItems,
       selectedNavId: 'setup',
       onNavSelected: (id) {
@@ -89,6 +94,22 @@ class _EnrollmentScreenState extends ConsumerState<EnrollmentScreen> {
           context.go('/student/scan');
         }
       },
+      mobileHeaderActions: [
+        IconButton(
+          onPressed: () => context.go('/student/scan'),
+          icon: const Icon(Icons.arrow_back_rounded, color: AppTheme.kietNavy, size: 21),
+          constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+          padding: EdgeInsets.zero,
+          tooltip: 'Dashboard',
+        ),
+        IconButton(
+          onPressed: _loadStatus,
+          icon: const Icon(Icons.refresh_rounded, color: AppTheme.kietNavy, size: 21),
+          constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+          padding: EdgeInsets.zero,
+          tooltip: 'Refresh Setup Status',
+        ),
+      ],
       headerActions: [
         OutlinedButton.icon(
           onPressed: () => context.go('/student/scan'),
@@ -105,70 +126,37 @@ class _EnrollmentScreenState extends ConsumerState<EnrollmentScreen> {
       child: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.all(24),
+              padding: erpContentPadding(context),
               children: [
                 // Onboarding Summary Hero Card (matches Student Dashboard Hero)
                 Container(
-                  margin: const EdgeInsets.only(bottom: 20),
-                  padding: const EdgeInsets.all(22),
-                  decoration: AppTheme.flameGlowDecoration(radius: 18),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            ErpStatusPill(
-                              text: allComplete ? 'VERIFICATION READY' : 'ONBOARDING REQUIRED',
-                              color: allComplete ? AppTheme.successColor : AppTheme.kietOrange,
-                            ),
-                            const SizedBox(height: 12),
-                            const Text(
-                              'Identity & Device Security',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 20,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.4,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              allComplete
-                                  ? 'Your face profile and hardware device are bound. You are cleared to scan classroom QR codes.'
-                                  : 'Complete both verification steps below before attending live QR attendance sessions.',
-                              style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 13),
-                            ),
-                            if (allComplete) ...[
-                              const SizedBox(height: 16),
-                              ElevatedButton.icon(
-                                onPressed: () => context.go('/student/scan'),
-                                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.kietOrange),
-                                icon: const Icon(Icons.qr_code_scanner_rounded, size: 17),
-                                label: const Text('Go to Mark Attendance'),
-                              ),
-                            ],
-                          ],
+                  margin: EdgeInsets.only(bottom: compact ? 14 : 20),
+                  padding: EdgeInsets.all(compact ? 16 : 22),
+                  decoration: AppTheme.flameGlowDecoration(radius: compact ? 15 : 18),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final narrow = constraints.maxWidth < 520;
+                      final stepsBadge = Container(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: narrow ? 14 : 20,
+                          vertical: narrow ? 10 : 16,
                         ),
-                      ),
-                      const SizedBox(width: 20),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                         decoration: BoxDecoration(
                           color: Colors.white.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(16),
+                          borderRadius: BorderRadius.circular(narrow ? 12 : 16),
                           border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
                         ),
                         child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
                               '$completedSteps / 2',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 color: Colors.white,
-                                fontSize: 28,
+                                fontSize: narrow ? 20 : 28,
                                 fontWeight: FontWeight.w800,
-                                letterSpacing: -0.8,
-                                fontFeatures: [FontFeature.tabularFigures()],
+                                letterSpacing: -0.6,
+                                fontFeatures: const [FontFeature.tabularFigures()],
                               ),
                             ),
                             const SizedBox(height: 2),
@@ -176,15 +164,74 @@ class _EnrollmentScreenState extends ConsumerState<EnrollmentScreen> {
                               'STEPS',
                               style: TextStyle(
                                 color: Colors.white.withValues(alpha: 0.7),
-                                fontSize: 10.5,
+                                fontSize: 10,
                                 fontWeight: FontWeight.w700,
                                 letterSpacing: 1,
                               ),
                             ),
                           ],
                         ),
-                      ),
-                    ],
+                      );
+                      final infoCol = Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    ErpStatusPill(
+                                      text: allComplete ? 'VERIFICATION READY' : 'ONBOARDING REQUIRED',
+                                      color: allComplete ? AppTheme.successColor : AppTheme.kietOrange,
+                                    ),
+                                    SizedBox(height: compact ? 10 : 12),
+                                    Text(
+                                      'Identity & Device Security',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: compact ? 17 : 20,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: -0.4,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (narrow) ...[
+                                const SizedBox(width: 10),
+                                stepsBadge,
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            allComplete
+                                ? 'Your face profile and hardware device are bound. You are cleared to scan classroom QR codes.'
+                                : 'Complete both verification steps below before attending live QR attendance sessions.',
+                            style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: compact ? 12 : 13),
+                          ),
+                          if (allComplete) ...[
+                            const SizedBox(height: 14),
+                            ElevatedButton.icon(
+                              onPressed: () => context.go('/student/scan'),
+                              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.kietOrange),
+                              icon: const Icon(Icons.qr_code_scanner_rounded, size: 17),
+                              label: const Text('Go to Mark Attendance'),
+                            ),
+                          ],
+                        ],
+                      );
+                      if (narrow) return infoCol;
+                      return Row(
+                        children: [
+                          Expanded(child: infoCol),
+                          const SizedBox(width: 20),
+                          stepsBadge,
+                        ],
+                      );
+                    },
                   ),
                 ),
 
@@ -215,10 +262,11 @@ class _EnrollmentScreenState extends ConsumerState<EnrollmentScreen> {
   }
 
   Widget _buildFaceCard() {
+    final compact = isMobileViewport(context);
     return Container(
-      padding: const EdgeInsets.all(22),
+      padding: EdgeInsets.all(compact ? 15 : 22),
       decoration: AppTheme.glassDecoration(
-        radius: 16,
+        radius: compact ? 14 : 16,
         borderColor: _faceEnrolled ? AppTheme.successColor.withValues(alpha: 0.45) : null,
       ),
       child: Column(
@@ -339,12 +387,13 @@ class _EnrollmentScreenState extends ConsumerState<EnrollmentScreen> {
   }
 
   Widget _buildDeviceCard() {
+    final compact = isMobileViewport(context);
     final deviceSummary = _describeDevice(_currentDeviceInfo);
 
     return Container(
-      padding: const EdgeInsets.all(22),
+      padding: EdgeInsets.all(compact ? 15 : 22),
       decoration: AppTheme.glassDecoration(
-        radius: 16,
+        radius: compact ? 14 : 16,
         borderColor: _deviceRegistered ? AppTheme.successColor.withValues(alpha: 0.45) : null,
       ),
       child: Column(

@@ -1,10 +1,13 @@
 package com.secureattend.config
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.secureattend.auth.JwtAuthenticationFilter
+import jakarta.servlet.http.HttpServletResponse
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpMethod
+import org.springframework.http.MediaType
 import org.springframework.security.authentication.AuthenticationManager
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity
@@ -25,6 +28,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource
 class SecurityConfig(
     private val jwtAuthenticationFilter: JwtAuthenticationFilter,
     private val props: SecureAttendProperties,
+    private val objectMapper: ObjectMapper,
     @Value("\${spring.h2.console.enabled:false}") private val h2ConsoleEnabled: Boolean
 ) {
 
@@ -66,6 +70,38 @@ class SecurityConfig(
                     .anyRequest().authenticated()
             }
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter::class.java)
+            .exceptionHandling { ex ->
+                ex.authenticationEntryPoint { request, response, _ ->
+                    response.status = HttpServletResponse.SC_UNAUTHORIZED
+                    response.contentType = MediaType.APPLICATION_JSON_VALUE
+                    response.characterEncoding = "UTF-8"
+                    response.writer.write(
+                        objectMapper.writeValueAsString(
+                            mapOf(
+                                "error" to "UNAUTHORIZED",
+                                "message" to "Authentication required or session expired. Please sign in again.",
+                                "status" to 401,
+                                "path" to request.requestURI
+                            )
+                        )
+                    )
+                }
+                ex.accessDeniedHandler { request, response, _ ->
+                    response.status = HttpServletResponse.SC_FORBIDDEN
+                    response.contentType = MediaType.APPLICATION_JSON_VALUE
+                    response.characterEncoding = "UTF-8"
+                    response.writer.write(
+                        objectMapper.writeValueAsString(
+                            mapOf(
+                                "error" to "FORBIDDEN",
+                                "message" to "You do not have permission to perform this action.",
+                                "status" to 403,
+                                "path" to request.requestURI
+                            )
+                        )
+                    )
+                }
+            }
             .headers { headers ->
                 if (h2ConsoleEnabled) {
                     headers.frameOptions { it.sameOrigin() }

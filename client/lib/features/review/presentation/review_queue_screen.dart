@@ -127,9 +127,11 @@ class _ReviewQueueScreenState extends ConsumerState<ReviewQueueScreen> {
       ),
     ];
 
+    final compact = isMobileViewport(context);
+
     return ErpShell(
       portalTitle: 'Faculty Portal',
-      pageTitle: 'Biometric Review Queue',
+      pageTitle: compact ? 'Review Queue' : 'Biometric Review Queue',
       navItems: navItems,
       selectedNavId: 'review',
       onNavSelected: (id) {
@@ -140,6 +142,22 @@ class _ReviewQueueScreenState extends ConsumerState<ReviewQueueScreen> {
           context.go('/faculty/sessions?tab=$id');
         }
       },
+      mobileHeaderActions: [
+        IconButton(
+          onPressed: () => context.go('/faculty/sessions'),
+          icon: const Icon(Icons.arrow_back_rounded, color: AppTheme.kietNavy, size: 21),
+          constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+          padding: EdgeInsets.zero,
+          tooltip: 'Back to Overview',
+        ),
+        IconButton(
+          onPressed: _loadQueue,
+          icon: const Icon(Icons.refresh_rounded, color: AppTheme.kietNavy, size: 21),
+          constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+          padding: EdgeInsets.zero,
+          tooltip: 'Refresh Queue',
+        ),
+      ],
       headerActions: [
         SizedBox(
           height: 38,
@@ -161,7 +179,7 @@ class _ReviewQueueScreenState extends ConsumerState<ReviewQueueScreen> {
         ),
       ],
       child: ListView(
-        padding: const EdgeInsets.all(24),
+        padding: erpContentPadding(context),
         children: [
           ErpFilterToolbar(
             searchField: ErpToolbarSearch(

@@ -17,6 +17,8 @@ interface UserRepository : JpaRepository<User, UUID>, JpaSpecificationExecutor<U
     fun existsByEmail(email: String): Boolean
     fun findByUsername(username: String): User?
     fun existsByUsername(username: String): Boolean
+    fun findByEmployeeIdIgnoreCase(employeeId: String): User?
+    fun existsByEmployeeIdIgnoreCase(employeeId: String): Boolean
     fun countByRole(role: UserRole): Long
     fun countByStatus(status: UserStatus): Long
     fun findByRole(role: UserRole, pageable: Pageable): Page<User>
@@ -47,6 +49,15 @@ interface CourseEnrollmentRepository : JpaRepository<CourseEnrollment, CourseEnr
     fun findByIdStudentId(studentId: UUID): List<CourseEnrollment>
     fun existsByIdStudentIdAndIdCourseId(studentId: UUID, courseId: UUID): Boolean
     fun countByIdCourseId(courseId: UUID): Long
+
+    @Query("""
+        SELECT COUNT(DISTINCT e.id.studentId)
+        FROM CourseEnrollment e
+        JOIN User u ON u.id = e.id.studentId
+        WHERE e.id.courseId = :courseId
+          AND u.role = com.secureattend.common.entity.UserRole.STUDENT
+    """)
+    fun countEnrolledStudentsByCourseId(@Param("courseId") courseId: UUID): Long
 }
 
 @Repository

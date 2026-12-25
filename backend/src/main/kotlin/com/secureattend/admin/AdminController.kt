@@ -58,6 +58,7 @@ data class CreateCourseRequest(
     val branch: String? = null,
     val year: Int? = null,
     val semester: Int? = null,
+    val section: String? = null,
     val facultyId: UUID? = null,
     val academicSession: String? = null,
     val courseType: String? = null,
@@ -71,6 +72,7 @@ data class UpdateCourseRequest(
     val branch: String? = null,
     val year: Int? = null,
     val semester: Int? = null,
+    val section: String? = null,
     val facultyId: UUID? = null,
     val academicSession: String? = null,
     val courseType: String? = null,
@@ -85,6 +87,7 @@ data class CourseResponse(
     val branch: String? = null,
     val year: Int? = null,
     val semester: Int? = null,
+    val section: String? = null,
     val facultyId: UUID? = null,
     val facultyName: String? = null,
     val facultyEmail: String? = null,
@@ -113,6 +116,7 @@ data class EnrolledStudentResponse(
     val rollNo: String? = null,
     val branch: String? = null,
     val section: String? = null,
+    val year: Int? = null,
     val semester: Int? = null,
     val status: UserStatus,
     val enrolledAt: Instant
@@ -120,6 +124,9 @@ data class EnrolledStudentResponse(
 
 data class BulkEnrollPreviewResponse(
     val branch: String?,
+    val year: Int? = null,
+    val semester: Int? = null,
+    val section: String? = null,
     val totalBranchStudents: Int,
     val alreadyEnrolledCount: Int,
     val newToEnrollCount: Int
@@ -129,7 +136,10 @@ data class BulkEnrollResponse(
     val enrolledCount: Int,
     val alreadyEnrolledCount: Int,
     val totalBranchStudents: Int,
-    val branch: String?
+    val branch: String?,
+    val year: Int? = null,
+    val semester: Int? = null,
+    val section: String? = null
 )
 
 // ---- User DTOs ----
@@ -144,6 +154,8 @@ data class CreateUserRequest(
     val section: String? = null,
     val rollNo: String? = null,
     val fatherName: String? = null,
+    val employeeId: String? = null,
+    val year: Int? = null,
     val semester: Int? = null
 )
 
@@ -156,6 +168,8 @@ data class UpdateUserRequest(
     val section: String? = null,
     val rollNo: String? = null,
     val fatherName: String? = null,
+    val employeeId: String? = null,
+    val year: Int? = null,
     val semester: Int? = null
 )
 
@@ -174,6 +188,8 @@ data class UserListItem(
     val section: String? = null,
     val rollNo: String? = null,
     val fatherName: String? = null,
+    val employeeId: String? = null,
+    val year: Int? = null,
     val semester: Int? = null,
     val createdAt: Instant,
     val faceEnrolled: Boolean? = null,
@@ -268,6 +284,7 @@ class AdminController(
     private val props: SecureAttendProperties
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
+    private val employeeIdRegex = Regex("^[A-Za-z0-9][A-Za-z0-9._/-]{1,49}$")
 
     private fun currentUserId(): UUID =
         UUID.fromString(SecurityContextHolder.getContext().authentication.principal as String)
@@ -301,6 +318,7 @@ class AdminController(
                 branch = request.branch?.trim(),
                 year = request.year,
                 semester = request.semester,
+                section = request.section?.trim()?.uppercase()?.takeIf { it.isNotEmpty() },
                 facultyId = request.facultyId,
                 academicSession = request.academicSession?.trim(),
                 courseType = request.courseType?.trim()?.uppercase(),
@@ -320,6 +338,7 @@ class AdminController(
         @RequestParam(required = false) branch: String?,
         @RequestParam(required = false) facultyId: UUID?,
         @RequestParam(required = false) semester: Int?,
+        @RequestParam(required = false) section: String?,
         @RequestParam(required = false) academicSession: String?,
         @RequestParam(required = false) isActive: Boolean?,
         @RequestParam(defaultValue = "0") page: Int,
@@ -331,6 +350,9 @@ class AdminController(
             branch?.trim()?.takeIf { it.isNotEmpty() }?.let { predicates += cb.equal(root.get<String>("branch"), it) }
             facultyId?.let { predicates += cb.equal(root.get<UUID>("facultyId"), it) }
             semester?.let { predicates += cb.equal(root.get<Int>("semester"), it) }
+            section?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                predicates += cb.equal(cb.upper(root.get<String>("section")), it.uppercase())
+            }
             academicSession?.trim()?.takeIf { it.isNotEmpty() }?.let { predicates += cb.equal(root.get<String>("academicSession"), it) }
             isActive?.let { predicates += cb.equal(root.get<Boolean>("isActive"), it) }
             search?.trim()?.takeIf { it.isNotEmpty() }?.let { term ->
@@ -376,6 +398,11 @@ class AdminController(
                 branch = if (request.branch != null) request.branch.trim() else course.branch,
                 year = request.year ?: course.year,
                 semester = request.semester ?: course.semester,
+                section = if (request.section != null) {
+                    request.section.trim().uppercase().takeIf { it.isNotEmpty() }
+                } else {
+                    course.section
+                },
                 facultyId = if (request.facultyId != null) request.facultyId else course.facultyId,
                 academicSession = if (request.academicSession != null) request.academicSession.trim() else course.academicSession,
                 courseType = if (request.courseType != null) request.courseType.trim().uppercase() else course.courseType,
@@ -409,13 +436,26 @@ class AdminController(
         val course = courseRepository.findById(courseId)
             .orElseThrow { ResourceNotFoundException("Course", courseId.toString()) }
 
-        val courseBranch = course.branch
-        if (courseBranch.isNullOrBlank()) {
-            throw com.secureattend.common.exception.ValidationException(
+        val courseBranch = course.branch?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw com.secureattend.common.exception.ValidationException(
                 "branch",
                 "Cannot enroll students: Course '${course.code}' has no branch assigned."
             )
-        }
+        val courseYear = course.year
+            ?: throw com.secureattend.common.exception.ValidationException(
+                "year",
+                "Cannot enroll students: Course '${course.code}' has no year assigned."
+            )
+        val courseSemester = course.semester
+            ?: throw com.secureattend.common.exception.ValidationException(
+                "semester",
+                "Cannot enroll students: Course '${course.code}' has no semester assigned."
+            )
+        val courseSection = course.section?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw com.secureattend.common.exception.ValidationException(
+                "section",
+                "Cannot enroll students: Course '${course.code}' has no section assigned."
+            )
 
         var enrolled = 0
         var alreadyEnrolled = 0
@@ -423,11 +463,36 @@ class AdminController(
         request.studentIds.forEach { studentId ->
             val student = userRepository.findById(studentId).orElse(null) ?: return@forEach
 
-            // Enforce that student and course must have the same branch
+            if (student.role != UserRole.STUDENT) {
+                throw com.secureattend.common.exception.ValidationException(
+                    "studentIds",
+                    "User '${student.fullName}' is not a student and cannot be enrolled in course '${course.code}'."
+                )
+            }
+
+            // Enforce that student matches the course's branch, year, semester, and section
             if (student.branch.isNullOrBlank() || !student.branch.equals(courseBranch, ignoreCase = true)) {
                 throw com.secureattend.common.exception.ValidationException(
                     "branch",
                     "Student '${student.fullName}' (${student.branch ?: "No Branch"}) cannot be enrolled in course '${course.code}' ($courseBranch). Student and course must belong to the same branch."
+                )
+            }
+            if (student.year != courseYear) {
+                throw com.secureattend.common.exception.ValidationException(
+                    "year",
+                    "Student '${student.fullName}' (Year ${student.year ?: "Unset"}) cannot be enrolled in course '${course.code}' (Year $courseYear). Student and course must match the same year."
+                )
+            }
+            if (student.semester != courseSemester) {
+                throw com.secureattend.common.exception.ValidationException(
+                    "semester",
+                    "Student '${student.fullName}' (Sem ${student.semester ?: "Unset"}) cannot be enrolled in course '${course.code}' (Sem $courseSemester). Student and course must match the same semester."
+                )
+            }
+            if (student.section.isNullOrBlank() || !student.section!!.trim().equals(courseSection, ignoreCase = true)) {
+                throw com.secureattend.common.exception.ValidationException(
+                    "section",
+                    "Student '${student.fullName}' (Sec ${student.section ?: "Unset"}) cannot be enrolled in course '${course.code}' (Sec $courseSection). Student and course must match the same section."
                 )
             }
 
@@ -463,11 +528,14 @@ class AdminController(
         }
 
         val enrollments = courseEnrollmentRepository.findByIdCourseId(courseId)
-        val studentIds = enrollments.map { it.id.studentId }
-        val studentsMap = userRepository.findAllById(studentIds).associateBy { it.id!! }
+        val studentIds = enrollments.map { it.id.studentId }.distinct()
+        val studentsMap = userRepository.findAllById(studentIds)
+            .filter { it.role == UserRole.STUDENT }
+            .associateBy { it.id!! }
 
-        return enrollments.mapNotNull { enrollment ->
-            val student = studentsMap[enrollment.id.studentId] ?: return@mapNotNull null
+        return studentIds.mapNotNull { studentId ->
+            val student = studentsMap[studentId] ?: return@mapNotNull null
+            val enrollment = enrollments.firstOrNull { it.id.studentId == studentId } ?: return@mapNotNull null
             EnrolledStudentResponse(
                 id = student.id!!,
                 fullName = student.fullName,
@@ -476,6 +544,7 @@ class AdminController(
                 rollNo = student.rollNo,
                 branch = student.branch,
                 section = student.section,
+                year = student.year,
                 semester = student.semester,
                 status = student.status,
                 enrolledAt = enrollment.enrolledAt
@@ -483,31 +552,54 @@ class AdminController(
         }.sortedBy { it.fullName }
     }
 
+    private fun findEligibleStudentsForCourse(course: Course): List<User> {
+        val branch = course.branch?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyList()
+        val courseYear = course.year ?: return emptyList()
+        val courseSemester = course.semester ?: return emptyList()
+        val courseSection = course.section?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyList()
+        return userRepository.findByRoleAndStatus(UserRole.STUDENT, UserStatus.ACTIVE)
+            .filter {
+                it.branch.equals(branch, ignoreCase = true) &&
+                    it.year == courseYear &&
+                    it.semester == courseSemester &&
+                    (it.section?.trim()?.equals(courseSection, ignoreCase = true) == true)
+            }
+    }
+
     @GetMapping("/courses/{courseId}/enroll-preview")
     fun getBulkEnrollPreview(@PathVariable courseId: UUID): BulkEnrollPreviewResponse {
         val course = courseRepository.findById(courseId)
             .orElseThrow { ResourceNotFoundException("Course", courseId.toString()) }
 
-        val branch = course.branch
-        if (branch.isNullOrBlank()) {
+        val branch = course.branch?.trim()?.takeIf { it.isNotEmpty() }
+        val courseYear = course.year
+        val courseSemester = course.semester
+        val courseSection = course.section?.trim()?.takeIf { it.isNotEmpty() }
+        if (branch == null || courseYear == null || courseSemester == null || courseSection == null) {
             return BulkEnrollPreviewResponse(
-                branch = null,
+                branch = branch,
+                year = courseYear,
+                semester = courseSemester,
+                section = courseSection,
                 totalBranchStudents = 0,
                 alreadyEnrolledCount = 0,
                 newToEnrollCount = 0
             )
         }
 
-        val branchStudents = userRepository.findByRoleAndStatusAndBranch(UserRole.STUDENT, UserStatus.ACTIVE, branch)
+        val eligibleStudents = findEligibleStudentsForCourse(course)
         val enrollments = courseEnrollmentRepository.findByIdCourseId(courseId)
         val enrolledStudentIds = enrollments.map { it.id.studentId }.toSet()
 
-        val alreadyEnrolled = branchStudents.count { enrolledStudentIds.contains(it.id!!) }
-        val newToEnroll = branchStudents.count { !enrolledStudentIds.contains(it.id!!) }
+        val alreadyEnrolled = eligibleStudents.count { enrolledStudentIds.contains(it.id!!) }
+        val newToEnroll = eligibleStudents.count { !enrolledStudentIds.contains(it.id!!) }
 
         return BulkEnrollPreviewResponse(
             branch = branch,
-            totalBranchStudents = branchStudents.size,
+            year = courseYear,
+            semester = courseSemester,
+            section = courseSection,
+            totalBranchStudents = eligibleStudents.size,
             alreadyEnrolledCount = alreadyEnrolled,
             newToEnrollCount = newToEnroll
         )
@@ -518,22 +610,35 @@ class AdminController(
         val course = courseRepository.findById(courseId)
             .orElseThrow { ResourceNotFoundException("Course", courseId.toString()) }
 
-        val branch = course.branch
-        if (branch.isNullOrBlank()) {
-            throw com.secureattend.common.exception.ValidationException(
+        val branch = course.branch?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw com.secureattend.common.exception.ValidationException(
                 "branch",
-                "Cannot bulk enroll by branch: Course has no branch/department assigned."
+                "Cannot bulk enroll: Course has no branch/department assigned."
             )
-        }
+        val courseYear = course.year
+            ?: throw com.secureattend.common.exception.ValidationException(
+                "year",
+                "Cannot bulk enroll: Course has no year assigned."
+            )
+        val courseSemester = course.semester
+            ?: throw com.secureattend.common.exception.ValidationException(
+                "semester",
+                "Cannot bulk enroll: Course has no semester assigned."
+            )
+        val courseSection = course.section?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw com.secureattend.common.exception.ValidationException(
+                "section",
+                "Cannot bulk enroll: Course has no section assigned."
+            )
 
-        val branchStudents = userRepository.findByRoleAndStatusAndBranch(UserRole.STUDENT, UserStatus.ACTIVE, branch)
+        val eligibleStudents = findEligibleStudentsForCourse(course)
         val enrollments = courseEnrollmentRepository.findByIdCourseId(courseId)
         val enrolledStudentIds = enrollments.map { it.id.studentId }.toSet()
 
         var enrolled = 0
         var alreadyEnrolled = 0
 
-        branchStudents.forEach { student ->
+        eligibleStudents.forEach { student ->
             val studentId = student.id!!
             if (enrolledStudentIds.contains(studentId)) {
                 alreadyEnrolled++
@@ -545,14 +650,19 @@ class AdminController(
             }
         }
 
-        log.info("Bulk enrolled {} students from branch '{}' into course {} ({} already enrolled)",
-            enrolled, branch, courseId, alreadyEnrolled)
+        log.info(
+            "Bulk enrolled {} eligible students ({} / Yr {} / Sem {} / Sec {}) into course {} ({} already enrolled)",
+            enrolled, branch, courseYear, courseSemester, courseSection, courseId, alreadyEnrolled
+        )
 
         return BulkEnrollResponse(
             enrolledCount = enrolled,
             alreadyEnrolledCount = alreadyEnrolled,
-            totalBranchStudents = branchStudents.size,
-            branch = branch
+            totalBranchStudents = eligibleStudents.size,
+            branch = branch,
+            year = courseYear,
+            semester = courseSemester,
+            section = courseSection
         )
     }
 
@@ -564,6 +674,7 @@ class AdminController(
         @RequestParam(required = false) search: String?,
         @RequestParam(required = false) status: UserStatus?,
         @RequestParam(required = false) branch: String?,
+        @RequestParam(required = false) year: Int?,
         @RequestParam(required = false) semester: Int?,
         @RequestParam(defaultValue = "0") page: Int,
         @RequestParam(defaultValue = "100") size: Int
@@ -574,6 +685,7 @@ class AdminController(
             role?.let { predicates += cb.equal(root.get<UserRole>("role"), it) }
             status?.let { predicates += cb.equal(root.get<UserStatus>("status"), it) }
             branch?.trim()?.takeIf { it.isNotEmpty() }?.let { predicates += cb.equal(root.get<String>("branch"), it) }
+            year?.let { predicates += cb.equal(root.get<Int>("year"), it) }
             semester?.let { predicates += cb.equal(root.get<Int>("semester"), it) }
             search?.trim()?.takeIf { it.isNotEmpty() }?.let { term ->
                 val pattern = "%${term.lowercase()}%"
@@ -581,7 +693,8 @@ class AdminController(
                     cb.like(cb.lower(root.get("fullName")), pattern),
                     cb.like(cb.lower(root.get("email")), pattern),
                     cb.like(cb.lower(cb.coalesce(root.get<String>("username"), "")), pattern),
-                    cb.like(cb.lower(cb.coalesce(root.get<String>("rollNo"), "")), pattern)
+                    cb.like(cb.lower(cb.coalesce(root.get<String>("rollNo"), "")), pattern),
+                    cb.like(cb.lower(cb.coalesce(root.get<String>("employeeId"), "")), pattern)
                 )
             }
             cb.and(*predicates.toTypedArray())
@@ -633,6 +746,27 @@ class AdminController(
             if (request.rollNo != null && !request.rollNo.trim().matches(Regex("^[0-9]+$"))) {
                 throw com.secureattend.common.exception.ValidationException("rollNo", "Roll number must be numerical only")
             }
+            if (request.year != null && request.year !in 1..4) {
+                throw com.secureattend.common.exception.ValidationException("year", "Year must be between 1 and 4 for students")
+            }
+        }
+        val normalizedEmployeeId = if (request.role == UserRole.FACULTY) {
+            val empId = request.employeeId?.trim()
+            if (empId.isNullOrBlank()) {
+                throw com.secureattend.common.exception.ValidationException("employeeId", "Employee ID is required for faculty")
+            }
+            if (!employeeIdRegex.matches(empId)) {
+                throw com.secureattend.common.exception.ValidationException(
+                    "employeeId",
+                    "Employee ID must be 2-50 characters using letters, numbers, -, _, ., or /"
+                )
+            }
+            if (userRepository.existsByEmployeeIdIgnoreCase(empId)) {
+                throw ResourceAlreadyExistsException("Employee ID", empId)
+            }
+            empId
+        } else {
+            null
         }
 
         // Admin-created users are immediately ACTIVE
@@ -644,11 +778,13 @@ class AdminController(
                 fullName = request.fullName.trim(),
                 role = request.role,
                 status = UserStatus.ACTIVE,
-                branch = request.branch?.trim(),
-                section = request.section?.trim(),
-                rollNo = request.rollNo?.trim(),
-                fatherName = request.fatherName?.trim(),
-                semester = request.semester
+                branch = if (request.role != UserRole.ADMIN) request.branch?.trim() else null,
+                section = if (request.role == UserRole.STUDENT) request.section?.trim() else null,
+                rollNo = if (request.role == UserRole.STUDENT) request.rollNo?.trim() else null,
+                fatherName = if (request.role != UserRole.FACULTY) request.fatherName?.trim() else null,
+                employeeId = normalizedEmployeeId,
+                year = if (request.role == UserRole.STUDENT) request.year else null,
+                semester = if (request.role == UserRole.STUDENT) request.semester else null
             )
         )
 
@@ -694,10 +830,38 @@ class AdminController(
             }
         }
 
-        if (user.role == UserRole.STUDENT && request.rollNo != null) {
+        val effectiveRole = request.role ?: user.role
+        if (effectiveRole == UserRole.STUDENT && request.rollNo != null) {
             if (!request.rollNo.trim().matches(Regex("^[0-9]+$"))) {
                 throw com.secureattend.common.exception.ValidationException("rollNo", "Roll number must be numerical only")
             }
+        }
+        if (effectiveRole == UserRole.STUDENT && request.year != null && request.year !in 1..4) {
+            throw com.secureattend.common.exception.ValidationException("year", "Year must be between 1 and 4 for students")
+        }
+        val nextEmployeeId: String? = when (effectiveRole) {
+            UserRole.FACULTY -> {
+                if (request.employeeId != null) {
+                    val empId = request.employeeId.trim()
+                    if (empId.isEmpty()) {
+                        throw com.secureattend.common.exception.ValidationException("employeeId", "Employee ID cannot be blank")
+                    }
+                    if (!employeeIdRegex.matches(empId)) {
+                        throw com.secureattend.common.exception.ValidationException(
+                            "employeeId",
+                            "Employee ID must be 2-50 characters using letters, numbers, -, _, ., or /"
+                        )
+                    }
+                    val owner = userRepository.findByEmployeeIdIgnoreCase(empId)
+                    if (owner != null && owner.id != user.id) {
+                        throw ResourceAlreadyExistsException("Employee ID", empId)
+                    }
+                    empId
+                } else {
+                    user.employeeId
+                }
+            }
+            else -> null
         }
 
         val updated = userRepository.save(
@@ -705,12 +869,30 @@ class AdminController(
                 email = newEmail ?: user.email,
                 username = newUsername ?: user.username,
                 fullName = request.fullName?.trim() ?: user.fullName,
-                role = request.role ?: user.role,
-                branch = if (request.branch != null) request.branch.trim() else user.branch,
-                section = if (request.section != null) request.section.trim() else user.section,
-                rollNo = if (request.rollNo != null) request.rollNo.trim() else user.rollNo,
-                fatherName = if (request.fatherName != null) request.fatherName.trim() else user.fatherName,
-                semester = request.semester ?: user.semester,
+                role = effectiveRole,
+                branch = if (effectiveRole != UserRole.ADMIN) {
+                    if (request.branch != null) request.branch.trim() else user.branch
+                } else {
+                    null
+                },
+                section = if (effectiveRole == UserRole.STUDENT) {
+                    if (request.section != null) request.section.trim() else user.section
+                } else {
+                    null
+                },
+                rollNo = if (effectiveRole == UserRole.STUDENT) {
+                    if (request.rollNo != null) request.rollNo.trim() else user.rollNo
+                } else {
+                    null
+                },
+                fatherName = if (effectiveRole != UserRole.FACULTY) {
+                    if (request.fatherName != null) request.fatherName.trim() else user.fatherName
+                } else {
+                    null
+                },
+                employeeId = nextEmployeeId,
+                year = if (effectiveRole == UserRole.STUDENT) (request.year ?: user.year) else null,
+                semester = if (effectiveRole == UserRole.STUDENT) (request.semester ?: user.semester) else null,
                 updatedAt = Instant.now()
             )
         )
@@ -806,9 +988,13 @@ class AdminController(
 
     @DeleteMapping("/users/{userId}/reject")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
     fun rejectUser(@PathVariable userId: UUID) {
         if (!userRepository.existsById(userId)) {
             throw ResourceNotFoundException("User", userId.toString())
+        }
+        courseEnrollmentRepository.findByIdStudentId(userId).forEach {
+            courseEnrollmentRepository.delete(it)
         }
         userRepository.deleteById(userId)
         log.info("Admin rejected and deleted user: {}", userId)
@@ -957,8 +1143,9 @@ class AdminController(
         val scanMap = scans.groupBy { it.studentId to it.sessionId }
 
         val enrollments = courseEnrollmentRepository.findByIdCourseId(courseId)
-        val studentIds = enrollments.map { it.id.studentId }
+        val studentIds = enrollments.map { it.id.studentId }.distinct()
         val students = userRepository.findAllById(studentIds)
+            .filter { it.role == UserRole.STUDENT }
             .sortedWith(compareBy({ it.rollNo ?: "" }, { it.fullName }))
 
         val rows = students.map { st ->
@@ -1042,7 +1229,7 @@ class AdminController(
 
     private fun Course.toResponse(): CourseResponse {
         val faculty = facultyId?.let { userRepository.findById(it).orElse(null) }
-        val enrolledCount = id?.let { courseEnrollmentRepository.countByIdCourseId(it) } ?: 0L
+        val enrolledCount = id?.let { courseEnrollmentRepository.countEnrolledStudentsByCourseId(it) } ?: 0L
         return CourseResponse(
             id = id!!,
             code = code,
@@ -1050,6 +1237,7 @@ class AdminController(
             branch = branch,
             year = year,
             semester = semester,
+            section = section,
             facultyId = facultyId,
             facultyName = faculty?.fullName,
             facultyEmail = faculty?.email,
@@ -1077,6 +1265,8 @@ class AdminController(
             section = section,
             rollNo = rollNo,
             fatherName = fatherName,
+            employeeId = employeeId,
+            year = year,
             semester = semester,
             createdAt = createdAt,
             faceEnrolled = faceEnrolled,

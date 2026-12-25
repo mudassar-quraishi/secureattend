@@ -4,6 +4,7 @@ import com.secureattend.common.entity.*
 import com.secureattend.common.exception.*
 import com.secureattend.common.repository.*
 import com.secureattend.config.SecureAttendProperties
+import com.secureattend.session.QrTokenService
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.data.domain.Page
@@ -45,6 +46,20 @@ data class AttendanceListItem(
     val layerResults: List<LayerResultResponse>
 )
 
+data class CheckLocationRequest(
+    val sessionId: UUID,
+    val latitude: Double,
+    val longitude: Double
+)
+
+data class CheckLocationResponse(
+    val sessionId: UUID,
+    val withinGeofence: Boolean,
+    val distanceMeters: Double,
+    val radiusMeters: Int,
+    val message: String
+)
+
 // ---- Controller ----
 
 @RestController
@@ -60,6 +75,7 @@ class ScanController(
     private val userRepository: UserRepository,
     private val courseRepository: CourseRepository,
     private val courseEnrollmentRepository: CourseEnrollmentRepository,
+    private val qrTokenService: QrTokenService,
     private val messagingTemplate: SimpMessagingTemplate,
     private val props: SecureAttendProperties
 ) {
@@ -130,6 +146,8 @@ class ScanController(
                     "courseName" to course.name,
                     "facultyName" to (faculty?.fullName ?: "Faculty"),
                     "startedAt" to live.startedAt,
+                    "geofenceRadiusMeters" to live.geofenceRadiusMeters,
+                    "qrRotationSeconds" to live.qrRotationSeconds,
                     "alreadyMarked" to (live.id in presentSessionIds || live.id in flaggedSessionIds)
                 )
             }
@@ -161,6 +179,51 @@ class ScanController(
     }
 
     /**
+     * Validates a student's fetched GPS coordinates against an active session's current geofence
+     * without exposing the raw classroom center coordinates to the student client.
+     */
+    @PostMapping("/check-location")
+    fun checkLocation(@RequestBody request: CheckLocationRequest): CheckLocationResponse {
+        val studentId = currentUserId()
+        if (!request.latitude.isFinite() || request.latitude !in -90.0..90.0) {
+            throw ValidationException("latitude", "Latitude must be between -90 and 90")
+        }
+        if (!request.longitude.isFinite() || request.longitude !in -180.0..180.0) {
+            throw ValidationException("longitude", "Longitude must be between -180 and 180")
+        }
+
+        val session = sessionRepository.findById(request.sessionId)
+            .orElseThrow { ResourceNotFoundException("Session", request.sessionId.toString()) }
+
+        if (session.status == SessionStatus.CLOSED) {
+            throw SessionClosedException(request.sessionId.toString())
+        }
+
+        if (!courseEnrollmentRepository.existsByIdStudentIdAndIdCourseId(studentId, session.courseId)) {
+            throw NotEnrolledException("You are not enrolled in this course.")
+        }
+
+        val distance = FusionPipeline.haversineDistance(
+            session.geofenceLat, session.geofenceLon,
+            request.latitude, request.longitude
+        )
+        val roundedDistance = (distance * 10.0).roundToInt() / 10.0
+        val within = distance <= session.geofenceRadiusMeters
+        val message = if (within) {
+            "Within geofence (${roundedDistance}m from classroom, limit: ${session.geofenceRadiusMeters}m)"
+        } else {
+            "Outside geofence (${roundedDistance}m from classroom, limit: ${session.geofenceRadiusMeters}m)"
+        }
+        return CheckLocationResponse(
+            sessionId = request.sessionId,
+            withinGeofence = within,
+            distanceMeters = roundedDistance,
+            radiusMeters = session.geofenceRadiusMeters,
+            message = message
+        )
+    }
+
+    /**
      * FR-8 through FR-13: Core attendance verification endpoint.
      */
     @PostMapping("/verify", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
@@ -177,8 +240,8 @@ class ScanController(
             throw ValidationException("faceFrame", "Face capture image is required")
         }
 
-        val sessionId = extractSessionIdFromToken(qrToken)
-            ?: throw ValidationException("qrToken", "Invalid QR token format")
+        val (sessionId, resolvedToken) = qrTokenService.resolveQrToken(qrToken)
+            ?: throw ValidationException("qrToken", "Invalid or expired QR code / QR ID")
 
         val session = sessionRepository.findById(sessionId)
             .orElseThrow { ResourceNotFoundException("Session", sessionId.toString()) }
@@ -197,7 +260,7 @@ class ScanController(
 
         val input = ScanInput(
             studentId = studentId,
-            qrToken = qrToken,
+            qrToken = resolvedToken,
             deviceFingerprint = deviceFingerprint,
             latitude = latitude,
             longitude = longitude,
@@ -322,19 +385,6 @@ class ScanController(
         return ResponseEntity.ok()
             .contentType(MediaType.parseMediaType(photo.contentType))
             .body(photo.imageBytes)
-    }
-
-    private fun extractSessionIdFromToken(token: String): UUID? {
-        return try {
-            val parts = token.split(".")
-            if (parts.size != 3) return null
-            val payload = String(java.util.Base64.getUrlDecoder().decode(parts[1]))
-            val mapper = com.fasterxml.jackson.databind.ObjectMapper()
-            val claims = mapper.readTree(payload)
-            UUID.fromString(claims.get("sid")?.asText())
-        } catch (_: Exception) {
-            null
-        }
     }
 
     private fun LayerResult.toResponse() = LayerResultResponse(

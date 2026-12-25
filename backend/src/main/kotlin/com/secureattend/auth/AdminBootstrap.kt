@@ -21,7 +21,8 @@ private data class SeedFacultySpec(
     val email: String,
     val username: String,
     val fullName: String,
-    val branch: String
+    val branch: String,
+    val employeeId: String
 )
 
 private data class SeedCourseSpec(
@@ -30,6 +31,7 @@ private data class SeedCourseSpec(
     val branch: String,
     val year: Int,
     val semester: Int,
+    val section: String,
     val courseType: String,
     val credits: Int,
     val facultyEmail: String
@@ -42,6 +44,7 @@ private data class SeedStudentSpec(
     val rollNo: String,
     val branch: String,
     val section: String,
+    val year: Int,
     val semester: Int
 )
 
@@ -97,19 +100,22 @@ class AdminBootstrap(
                 email = "faculty@secureattend.com",
                 username = "drfaculty",
                 fullName = "Dr. Faculty",
-                branch = "CSE"
+                branch = "CSE",
+                employeeId = "EMP-1001"
             ),
             SeedFacultySpec(
                 email = "bcgod@gmail.com",
                 username = "facultyinstructor",
                 fullName = "Faculty Instructor",
-                branch = "CSE"
+                branch = "CSE",
+                employeeId = "EMP-1002"
             ),
             SeedFacultySpec(
                 email = "anita.sharma@kiet.edu",
                 username = "anitasharma",
                 fullName = "Prof. Anita Sharma",
-                branch = "CSE"
+                branch = "CSE",
+                employeeId = "EMP-1003"
             )
         )
 
@@ -125,7 +131,8 @@ class AdminBootstrap(
                         fullName = spec.fullName,
                         role = UserRole.FACULTY,
                         status = UserStatus.ACTIVE,
-                        branch = spec.branch
+                        branch = spec.branch,
+                        employeeId = if (!userRepository.existsByEmployeeIdIgnoreCase(spec.employeeId)) spec.employeeId else null
                     )
                 )
                 log.info("Dev seed faculty created: {} ({})", created.email, created.id)
@@ -138,6 +145,10 @@ class AdminBootstrap(
                 }
                 if (existing.username.isNullOrBlank() && !userRepository.existsByUsername(spec.username)) {
                     existing.username = spec.username
+                    dirty = true
+                }
+                if (existing.employeeId.isNullOrBlank() && !userRepository.existsByEmployeeIdIgnoreCase(spec.employeeId)) {
+                    existing.employeeId = spec.employeeId
                     dirty = true
                 }
                 if (dirty) {
@@ -157,6 +168,7 @@ class AdminBootstrap(
                 branch = "CSE",
                 year = 3,
                 semester = 5,
+                section = "A",
                 courseType = "CORE",
                 credits = 4,
                 facultyEmail = "faculty@secureattend.com"
@@ -167,6 +179,7 @@ class AdminBootstrap(
                 branch = "CSE",
                 year = 3,
                 semester = 6,
+                section = "A",
                 courseType = "CORE",
                 credits = 4,
                 facultyEmail = "bcgod@gmail.com"
@@ -177,6 +190,7 @@ class AdminBootstrap(
                 branch = "CSE",
                 year = 4,
                 semester = 8,
+                section = "A",
                 courseType = "PROJECT",
                 credits = 6,
                 facultyEmail = "anita.sharma@kiet.edu"
@@ -195,6 +209,7 @@ class AdminBootstrap(
                         branch = spec.branch,
                         year = spec.year,
                         semester = spec.semester,
+                        section = spec.section,
                         facultyId = facultyId,
                         academicSession = "2024-2025",
                         courseType = spec.courseType,
@@ -221,6 +236,10 @@ class AdminBootstrap(
                 }
                 if (existing.semester == null) {
                     existing.semester = spec.semester
+                    dirty = true
+                }
+                if (existing.section.isNullOrBlank()) {
+                    existing.section = spec.section
                     dirty = true
                 }
                 if (existing.academicSession.isNullOrBlank()) {
@@ -253,6 +272,7 @@ class AdminBootstrap(
                 rollNo = "2200290100001",
                 branch = "CSE",
                 section = "A",
+                year = 3,
                 semester = 6
             ),
             SeedStudentSpec(
@@ -262,6 +282,7 @@ class AdminBootstrap(
                 rollNo = "2200290100002",
                 branch = "CSE",
                 section = "A",
+                year = 3,
                 semester = 6
             ),
             SeedStudentSpec(
@@ -271,6 +292,7 @@ class AdminBootstrap(
                 rollNo = "2200290100003",
                 branch = "CSE",
                 section = "A",
+                year = 3,
                 semester = 6
             ),
             SeedStudentSpec(
@@ -280,6 +302,7 @@ class AdminBootstrap(
                 rollNo = "2200290100004",
                 branch = "CSE",
                 section = "B",
+                year = 3,
                 semester = 6
             ),
             SeedStudentSpec(
@@ -289,6 +312,7 @@ class AdminBootstrap(
                 rollNo = "2200290100005",
                 branch = "CSE",
                 section = "B",
+                year = 3,
                 semester = 6
             )
         )
@@ -307,6 +331,7 @@ class AdminBootstrap(
                         branch = spec.branch,
                         section = spec.section,
                         rollNo = spec.rollNo,
+                        year = spec.year,
                         semester = spec.semester
                     )
                 )
@@ -329,6 +354,10 @@ class AdminBootstrap(
                 }
                 if (normalized.rollNo.isNullOrBlank()) {
                     normalized.rollNo = spec.rollNo
+                    dirty = true
+                }
+                if (normalized.year == null) {
+                    normalized.year = spec.year
                     dirty = true
                 }
                 if (normalized.semester == null) {

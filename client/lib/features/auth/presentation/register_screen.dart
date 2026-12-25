@@ -21,11 +21,13 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   final _emailController = TextEditingController();
   final _fatherNameController = TextEditingController();
   final _rollNoController = TextEditingController();
+  final _employeeIdController = TextEditingController();
   final _passwordController = TextEditingController();
 
   String _selectedRole = 'STUDENT';
   String? _selectedBranch;
   String? _selectedSection;
+  int? _selectedYear;
   int? _selectedSemester;
   bool _obscurePassword = true;
 
@@ -44,6 +46,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   ];
 
   static const List<String> _sections = ['A', 'B', 'C', 'D'];
+  static const List<int> _years = [1, 2, 3, 4];
   static const List<int> _semesters = [1, 2, 3, 4, 5, 6, 7, 8];
 
   @override
@@ -53,6 +56,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     _emailController.dispose();
     _fatherNameController.dispose();
     _rollNoController.dispose();
+    _employeeIdController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
@@ -71,7 +75,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       branch: _selectedBranch,
       section: isStudent ? _selectedSection : null,
       rollNo: isStudent ? _rollNoController.text.trim() : null,
-      fatherName: _fatherNameController.text.trim(),
+      fatherName: isStudent ? _fatherNameController.text.trim() : null,
+      employeeId: isStudent ? null : _employeeIdController.text.trim(),
+      year: isStudent ? _selectedYear : null,
       semester: isStudent ? _selectedSemester : null,
     );
 
@@ -90,7 +96,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authStateProvider);
-    final isWide = MediaQuery.sizeOf(context).width >= 960;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isWide = screenWidth >= 960;
+    final isMobile = screenWidth < 600;
+    final compactTabs = screenWidth < 460;
     final isStudent = _selectedRole == 'STUDENT';
 
     return Scaffold(
@@ -105,22 +114,24 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                 headline: 'Institutional\nAccount Setup',
                 description:
                     'Register with your official @kiet.edu credentials to join your department roster.',
-                extraContent: const Column(
+                extraContent: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _OnboardingStepRow(
                       step: '01',
                       title: 'Submit Academic Profile',
-                      subtitle: 'Provide official KIET email & roll/department details',
+                      subtitle: isStudent
+                          ? 'Provide official KIET email & roll/academic details'
+                          : 'Provide official KIET email, Employee ID & department',
                     ),
-                    SizedBox(height: 14),
-                    _OnboardingStepRow(
+                    const SizedBox(height: 14),
+                    const _OnboardingStepRow(
                       step: '02',
                       title: 'Admin Verification',
                       subtitle: 'Accounts enter the approval queue for activation',
                     ),
-                    SizedBox(height: 14),
-                    _OnboardingStepRow(
+                    const SizedBox(height: 14),
+                    const _OnboardingStepRow(
                       step: '03',
                       title: 'Biometric & Device Lock',
                       subtitle: 'Enroll 512-d face ID and bind your primary phone',
@@ -159,17 +170,20 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
               child: SafeArea(
                 child: LayoutBuilder(
                   builder: (context, viewport) => SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isMobile ? 12 : 24,
+                      vertical: isMobile ? 14 : 24,
+                    ),
                     child: ConstrainedBox(
                       constraints: BoxConstraints(
-                        minHeight: (viewport.maxHeight - 48).clamp(0, double.infinity),
+                        minHeight: (viewport.maxHeight - (isMobile ? 28 : 48)).clamp(0, double.infinity),
                       ),
                       child: Center(
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 660),
                           child: Container(
-                            padding: const EdgeInsets.all(28),
-                            decoration: AppTheme.glassDecoration(radius: 18, glow: true),
+                            padding: EdgeInsets.all(isMobile ? 16 : 28),
+                            decoration: AppTheme.glassDecoration(radius: isMobile ? 15 : 18, glow: true),
                           child: Form(
                             key: _formKey,
                             child: LayoutBuilder(
@@ -185,48 +199,53 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                         if (!isWide) ...[
                                           IconButton(
                                             onPressed: () => context.go('/login'),
-                                            icon: const Icon(Icons.arrow_back_rounded, color: AppTheme.kietNavy),
+                                            icon: Icon(Icons.arrow_back_rounded, color: AppTheme.kietNavy, size: isMobile ? 20 : 24),
+                                            constraints: isMobile ? const BoxConstraints.tightFor(width: 36, height: 36) : null,
+                                            padding: isMobile ? EdgeInsets.zero : null,
                                             tooltip: 'Back to Sign In',
                                           ),
-                                          const SizedBox(width: 4),
+                                          SizedBox(width: isMobile ? 4 : 4),
                                         ],
                                         Container(
-                                          width: 42,
-                                          height: 42,
+                                          width: isMobile ? 36 : 42,
+                                          height: isMobile ? 36 : 42,
                                           decoration: BoxDecoration(
                                             color: AppTheme.kietNavy.withValues(alpha: 0.1),
-                                            borderRadius: BorderRadius.circular(11),
+                                            borderRadius: BorderRadius.circular(10),
                                           ),
                                           child: Icon(
                                             isStudent ? Icons.school_outlined : Icons.badge_outlined,
                                             color: AppTheme.kietNavy,
-                                            size: 22,
+                                            size: isMobile ? 19 : 22,
                                           ),
                                         ),
-                                        const SizedBox(width: 12),
-                                        const Expanded(
+                                        SizedBox(width: isMobile ? 10 : 12),
+                                        Expanded(
                                           child: Column(
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
                                               Text(
                                                 'Institutional Onboarding',
+                                                overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
-                                                  fontSize: 20,
+                                                  fontSize: isMobile ? 16.5 : 20,
                                                   fontWeight: FontWeight.w800,
                                                   color: AppTheme.textObsidian,
                                                   letterSpacing: -0.4,
                                                 ),
                                               ),
                                               Text(
-                                                'Create your KIET SecureAttend account (requires admin approval)',
-                                                style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+                                                isMobile
+                                                    ? 'Requires admin approval'
+                                                    : 'Create your KIET SecureAttend account (requires admin approval)',
+                                                style: TextStyle(fontSize: isMobile ? 11.5 : 12.5, color: AppTheme.textMuted),
                                               ),
                                             ],
                                           ),
                                         ),
                                       ],
                                     ),
-                                    const SizedBox(height: 20),
+                                    SizedBox(height: isMobile ? 16 : 20),
 
                                     // Segmented Role Pill Selector
                                     Container(
@@ -240,7 +259,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                         children: [
                                           Expanded(
                                             child: _RolePillTab(
-                                              label: 'Student Registration',
+                                              label: compactTabs ? 'Student' : 'Student Registration',
                                               icon: Icons.school_outlined,
                                               selected: _selectedRole == 'STUDENT',
                                               onTap: () => setState(() => _selectedRole = 'STUDENT'),
@@ -249,7 +268,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                           const SizedBox(width: 4),
                                           Expanded(
                                             child: _RolePillTab(
-                                              label: 'Faculty Registration',
+                                              label: compactTabs ? 'Faculty' : 'Faculty Registration',
                                               icon: Icons.badge_outlined,
                                               selected: _selectedRole == 'FACULTY',
                                               onTap: () => setState(() => _selectedRole = 'FACULTY'),
@@ -377,17 +396,37 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                     // Academic / Department Row 3
                                     _pair(
                                       twoCol: twoCol,
-                                      left: TextFormField(
-                                        controller: _fatherNameController,
-                                        textCapitalization: TextCapitalization.words,
-                                        decoration: const InputDecoration(
-                                          labelText: "Father's Name *",
-                                          hintText: "Enter father's name",
-                                          prefixIcon: Icon(Icons.family_restroom_outlined, size: 19),
-                                        ),
-                                        validator: (v) =>
-                                            v?.trim().isEmpty == true ? "Father's name is required" : null,
-                                      ),
+                                      left: isStudent
+                                          ? TextFormField(
+                                              key: const ValueKey('register_father_name'),
+                                              controller: _fatherNameController,
+                                              textCapitalization: TextCapitalization.words,
+                                              decoration: const InputDecoration(
+                                                labelText: "Father's Name *",
+                                                hintText: "Enter father's name",
+                                                prefixIcon: Icon(Icons.family_restroom_outlined, size: 19),
+                                              ),
+                                              validator: (v) =>
+                                                  v?.trim().isEmpty == true ? "Father's name is required" : null,
+                                            )
+                                          : TextFormField(
+                                              key: const ValueKey('register_employee_id'),
+                                              controller: _employeeIdController,
+                                              textCapitalization: TextCapitalization.characters,
+                                              decoration: const InputDecoration(
+                                                labelText: 'Employee ID *',
+                                                hintText: 'e.g. EMP-1042 (college-assigned)',
+                                                prefixIcon: Icon(Icons.badge_outlined, size: 19),
+                                              ),
+                                              validator: (v) {
+                                                final val = v?.trim() ?? '';
+                                                if (val.isEmpty) return 'Employee ID is required';
+                                                if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._/-]{1,49}$').hasMatch(val)) {
+                                                  return '2-50 chars (letters, digits, -, _, ., /)';
+                                                }
+                                                return null;
+                                              },
+                                            ),
                                       right: DropdownButtonFormField<String>(
                                         initialValue: _selectedBranch,
                                         decoration: InputDecoration(
@@ -404,43 +443,61 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
 
                                     if (isStudent) ...[
                                       const SizedBox(height: 14),
+                                      TextFormField(
+                                        controller: _rollNoController,
+                                        keyboardType: TextInputType.number,
+                                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                        decoration: const InputDecoration(
+                                          labelText: 'University Roll No *',
+                                          hintText: 'e.g. 2200290100001',
+                                          prefixIcon: Icon(Icons.badge_outlined, size: 19),
+                                        ),
+                                        validator: (v) {
+                                          final val = v?.trim() ?? '';
+                                          if (val.isEmpty) return 'Roll number is required';
+                                          if (!RegExp(r'^\d+$').hasMatch(val)) return 'Digits only';
+                                          return null;
+                                        },
+                                      ),
+                                      const SizedBox(height: 14),
                                       twoCol
                                           ? Row(
                                               crossAxisAlignment: CrossAxisAlignment.start,
                                               children: [
                                                 Expanded(
-                                                  flex: 2,
-                                                  child: TextFormField(
-                                                    controller: _rollNoController,
-                                                    keyboardType: TextInputType.number,
-                                                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                                  child: DropdownButtonFormField<int>(
+                                                    key: ValueKey('register_year_${_selectedYear ?? 'none'}'),
+                                                    initialValue: _selectedYear,
+                                                    isExpanded: true,
                                                     decoration: const InputDecoration(
-                                                      labelText: 'University Roll No *',
-                                                      hintText: 'e.g. 2200290100001',
-                                                      prefixIcon: Icon(Icons.badge_outlined, size: 19),
+                                                      labelText: 'Year *',
+                                                      prefixIcon: Icon(Icons.calendar_today_outlined, size: 18),
                                                     ),
-                                                    validator: (v) {
-                                                      final val = v?.trim() ?? '';
-                                                      if (val.isEmpty) return 'Roll number is required';
-                                                      if (!RegExp(r'^\d+$').hasMatch(val)) {
-                                                        return 'Digits only';
-                                                      }
-                                                      return null;
-                                                    },
+                                                    items: _years
+                                                        .map((y) => DropdownMenuItem(value: y, child: Text('Year $y', overflow: TextOverflow.ellipsis)))
+                                                        .toList(),
+                                                    onChanged: (val) => setState(() => _selectedYear = val),
+                                                    validator: (v) => v == null ? 'Select' : null,
                                                   ),
                                                 ),
                                                 const SizedBox(width: 12),
                                                 Expanded(
                                                   child: DropdownButtonFormField<int>(
                                                     initialValue: _selectedSemester,
+                                                    isExpanded: true,
                                                     decoration: const InputDecoration(
                                                       labelText: 'Sem *',
                                                       prefixIcon: Icon(Icons.school_outlined, size: 18),
                                                     ),
                                                     items: _semesters
-                                                        .map((s) => DropdownMenuItem(value: s, child: Text('Sem $s')))
+                                                        .map((s) => DropdownMenuItem(value: s, child: Text('Sem $s', overflow: TextOverflow.ellipsis)))
                                                         .toList(),
-                                                    onChanged: (val) => setState(() => _selectedSemester = val),
+                                                    onChanged: (val) => setState(() {
+                                                      _selectedSemester = val;
+                                                      if (_selectedYear == null && val != null) {
+                                                        _selectedYear = ((val + 1) ~/ 2).clamp(1, 4);
+                                                      }
+                                                    }),
                                                     validator: (v) => v == null ? 'Select' : null,
                                                   ),
                                                 ),
@@ -448,12 +505,13 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                                 Expanded(
                                                   child: DropdownButtonFormField<String>(
                                                     initialValue: _selectedSection,
+                                                    isExpanded: true,
                                                     decoration: const InputDecoration(
                                                       labelText: 'Sec *',
                                                       prefixIcon: Icon(Icons.group_outlined, size: 18),
                                                     ),
                                                     items: _sections
-                                                        .map((s) => DropdownMenuItem(value: s, child: Text('Sec $s')))
+                                                        .map((s) => DropdownMenuItem(value: s, child: Text('Sec $s', overflow: TextOverflow.ellipsis)))
                                                         .toList(),
                                                     onChanged: (val) => setState(() => _selectedSection = val),
                                                     validator: (v) => v == null ? 'Select' : null,
@@ -463,21 +521,16 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                             )
                                           : Column(
                                               children: [
-                                                TextFormField(
-                                                  controller: _rollNoController,
-                                                  keyboardType: TextInputType.number,
-                                                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                                                  decoration: const InputDecoration(
-                                                    labelText: 'University Roll No *',
-                                                    hintText: 'e.g. 2200290100001',
-                                                    prefixIcon: Icon(Icons.badge_outlined, size: 19),
-                                                  ),
-                                                  validator: (v) {
-                                                    final val = v?.trim() ?? '';
-                                                    if (val.isEmpty) return 'Roll number is required';
-                                                    if (!RegExp(r'^\d+$').hasMatch(val)) return 'Digits only';
-                                                    return null;
-                                                  },
+                                                DropdownButtonFormField<int>(
+                                                  key: ValueKey('register_year_narrow_${_selectedYear ?? 'none'}'),
+                                                  initialValue: _selectedYear,
+                                                  isExpanded: true,
+                                                  decoration: const InputDecoration(labelText: 'Year *'),
+                                                  items: _years
+                                                      .map((y) => DropdownMenuItem(value: y, child: Text('Year $y')))
+                                                      .toList(),
+                                                  onChanged: (val) => setState(() => _selectedYear = val),
+                                                  validator: (v) => v == null ? 'Select' : null,
                                                 ),
                                                 const SizedBox(height: 14),
                                                 Row(
@@ -485,11 +538,17 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                                     Expanded(
                                                       child: DropdownButtonFormField<int>(
                                                         initialValue: _selectedSemester,
+                                                        isExpanded: true,
                                                         decoration: const InputDecoration(labelText: 'Semester *'),
                                                         items: _semesters
                                                             .map((s) => DropdownMenuItem(value: s, child: Text('Sem $s')))
                                                             .toList(),
-                                                        onChanged: (val) => setState(() => _selectedSemester = val),
+                                                        onChanged: (val) => setState(() {
+                                                          _selectedSemester = val;
+                                                          if (_selectedYear == null && val != null) {
+                                                            _selectedYear = ((val + 1) ~/ 2).clamp(1, 4);
+                                                          }
+                                                        }),
                                                         validator: (v) => v == null ? 'Select' : null,
                                                       ),
                                                     ),
@@ -497,6 +556,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                                     Expanded(
                                                       child: DropdownButtonFormField<String>(
                                                         initialValue: _selectedSection,
+                                                        isExpanded: true,
                                                         decoration: const InputDecoration(labelText: 'Section *'),
                                                         items: _sections
                                                             .map((s) => DropdownMenuItem(value: s, child: Text('Sec $s')))
@@ -543,6 +603,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                       child: TextButton(
                                         onPressed: () => context.go('/login'),
                                         child: RichText(
+                                          textAlign: TextAlign.center,
                                           text: TextSpan(
                                             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                                                   fontSize: 13,
@@ -638,13 +699,15 @@ class _RolePillTab extends StatelessWidget {
           children: [
             Icon(icon, size: 17, color: selected ? AppTheme.kietNavy : AppTheme.textMuted),
             const SizedBox(width: 8),
-            Text(
-              label,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: selected ? AppTheme.kietNavy : AppTheme.textMuted,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                fontSize: 13,
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: selected ? AppTheme.kietNavy : AppTheme.textMuted,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                  fontSize: 13,
+                ),
               ),
             ),
           ],

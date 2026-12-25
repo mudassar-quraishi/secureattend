@@ -41,6 +41,8 @@ class _FacultyStudentsViewState extends State<FacultyStudentsView> {
   final _searchController = TextEditingController();
   String _searchQuery = '';
   String? _selectedCourseId;
+  int? _yearFilter;
+  int? _semesterFilter;
   String _deviceFilter = 'ALL'; // ALL | BOUND | UNBOUND
 
   @override
@@ -57,6 +59,12 @@ class _FacultyStudentsViewState extends State<FacultyStudentsView> {
           (s['assignedCourses'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
       if (_selectedCourseId != null &&
           !assignedCourses.any((c) => c['courseId'] == _selectedCourseId)) {
+        return false;
+      }
+      if (_yearFilter != null && (s['year'] as num?)?.toInt() != _yearFilter) {
+        return false;
+      }
+      if (_semesterFilter != null && (s['semester'] as num?)?.toInt() != _semesterFilter) {
         return false;
       }
       final bound = s['deviceRegistered'] == true;
@@ -79,7 +87,7 @@ class _FacultyStudentsViewState extends State<FacultyStudentsView> {
     }).toList();
 
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: erpContentPadding(context),
       children: [
         if (widget.profileChangeRequests.isNotEmpty &&
             widget.onApproveProfileChange != null &&
@@ -116,6 +124,28 @@ class _FacultyStudentsViewState extends State<FacultyStudentsView> {
               ],
               onChanged: (v) => setState(() => _selectedCourseId = v),
             ),
+            ErpToolbarSelect<int?>(
+              prefix: 'Year',
+              value: _yearFilter,
+              options: const [
+                ErpToolbarOption<int?>(value: null, label: 'All Years'),
+                ErpToolbarOption<int?>(value: 1, label: 'Yr 1'),
+                ErpToolbarOption<int?>(value: 2, label: 'Yr 2'),
+                ErpToolbarOption<int?>(value: 3, label: 'Yr 3'),
+                ErpToolbarOption<int?>(value: 4, label: 'Yr 4'),
+              ],
+              onChanged: (v) => setState(() => _yearFilter = v),
+            ),
+            ErpToolbarSelect<int?>(
+              prefix: 'Sem',
+              value: _semesterFilter,
+              options: [
+                const ErpToolbarOption<int?>(value: null, label: 'All Sems'),
+                for (int s = 1; s <= 8; s++)
+                  ErpToolbarOption<int?>(value: s, label: 'Sem $s'),
+              ],
+              onChanged: (v) => setState(() => _semesterFilter = v),
+            ),
             ErpToolbarSelect<String>(
               prefix: 'Device',
               value: _deviceFilter,
@@ -128,12 +158,18 @@ class _FacultyStudentsViewState extends State<FacultyStudentsView> {
             ),
           ],
           resultCountLabel: '${filtered.length} ${filtered.length == 1 ? 'student' : 'students'}',
-          onClearFilters: (_searchQuery.isNotEmpty || _selectedCourseId != null || _deviceFilter != 'ALL')
+          onClearFilters: (_searchQuery.isNotEmpty ||
+                  _selectedCourseId != null ||
+                  _yearFilter != null ||
+                  _semesterFilter != null ||
+                  _deviceFilter != 'ALL')
               ? () {
                   _searchController.clear();
                   setState(() {
                     _searchQuery = '';
                     _selectedCourseId = null;
+                    _yearFilter = null;
+                    _semesterFilter = null;
                     _deviceFilter = 'ALL';
                   });
                 }
@@ -165,23 +201,134 @@ class _FacultyStudentsViewState extends State<FacultyStudentsView> {
           ),
         ),
 
-        // Students DataTable
-        Container(
-          decoration: AppTheme.glassDecoration(radius: 16),
-          clipBehavior: Clip.antiAlias,
-          child: widget.loading
-              ? const Padding(padding: EdgeInsets.all(48), child: Center(child: CircularProgressIndicator()))
-              : filtered.isEmpty
-                  ? const Padding(
-                      padding: EdgeInsets.all(44),
-                      child: Center(
-                        child: Text(
-                          'No students are currently enrolled in your assigned courses matching this filter.',
-                          style: TextStyle(color: AppTheme.textMuted),
+        // Students DataTable (Desktop) / Compact Cards (Mobile)
+        if (widget.loading)
+          Container(
+            decoration: AppTheme.glassDecoration(radius: 16),
+            padding: const EdgeInsets.all(48),
+            child: const Center(child: CircularProgressIndicator()),
+          )
+        else if (filtered.isEmpty)
+          Container(
+            decoration: AppTheme.glassDecoration(radius: 16),
+            padding: const EdgeInsets.all(32),
+            child: const Center(
+              child: Text(
+                'No students are currently enrolled in your assigned courses matching this filter.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppTheme.textMuted),
+              ),
+            ),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 680) {
+                return Column(
+                  children: filtered.map((s) {
+                    final fullName = s['fullName'] as String? ?? 'Student';
+                    final faceOk = s['faceEnrolled'] == true;
+                    final deviceOk = s['deviceRegistered'] == true;
+                    final activeDevice = s['activeDevice'] as Map<String, dynamic>?;
+                    final deviceLabel = activeDevice?['deviceLabel'] as String? ?? 'Bound Device';
+                    final assignedCourses =
+                        (s['assignedCourses'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => widget.onInspectStudent(s),
+                      child: Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(14),
+                        decoration: AppTheme.glassDecoration(radius: 14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                ErpUserAvatar(
+                                  userId: s['id'] as String?,
+                                  fullName: fullName,
+                                  photoVersion: parsePhotoVersion(s['profilePhotoVersion']),
+                                  radius: 18,
+                                  backgroundColor: AppTheme.kietNavy.withValues(alpha: 0.1),
+                                  foregroundColor: AppTheme.kietNavy,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(fullName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                                      Text(
+                                        '${s['rollNo'] ?? 'No Roll'} • ${s['branch'] ?? '—'}${s['semester'] != null ? ' • Sem ${s['semester']}' : ''}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const Icon(Icons.chevron_right_rounded, color: AppTheme.kietNavy, size: 20),
+                              ],
+                            ),
+                            if (assignedCourses.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: assignedCourses
+                                    .map((c) => Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.kietNavySoft,
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            '${c['courseCode']}',
+                                            style: const TextStyle(color: AppTheme.kietNavy, fontSize: 10.5, fontWeight: FontWeight.w700),
+                                          ),
+                                        ))
+                                    .toList(),
+                              ),
+                            ],
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                ErpStatusPill(
+                                  text: faceOk ? 'Face OK' : 'No Face',
+                                  color: faceOk ? AppTheme.successColor : AppTheme.warningColor,
+                                ),
+                                ErpStatusPill(
+                                  text: deviceOk ? deviceLabel : 'Unbound',
+                                  color: deviceOk ? AppTheme.successColor : AppTheme.textMuted,
+                                ),
+                                if (deviceOk)
+                                  TextButton.icon(
+                                    onPressed: () => widget.onRemoveDevice(s),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: AppTheme.kietOrange,
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                      minimumSize: const Size(0, 28),
+                                    ),
+                                    icon: const Icon(Icons.phonelink_erase_outlined, size: 15),
+                                    label: const Text('Unbind', style: TextStyle(fontSize: 11.5)),
+                                  ),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
-                    )
-                  : ErpResponsiveDataTable(
+                    );
+                  }).toList(),
+                );
+              }
+              return Container(
+                decoration: AppTheme.glassDecoration(radius: 16),
+                clipBehavior: Clip.antiAlias,
+                child: ErpResponsiveDataTable(
                       minWidth: 840,
                       columnSpacing: 18,
                       horizontalMargin: 20,
@@ -333,8 +480,10 @@ class _FacultyStudentsViewState extends State<FacultyStudentsView> {
                               ],
                             );
                           }).toList(),
-                    ),
-        ),
+                ),
+              );
+            },
+          ),
       ],
     );
   }
@@ -395,7 +544,7 @@ class _FacultyBoundDevicesViewState extends State<FacultyBoundDevicesView> {
     }).toList();
 
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: erpContentPadding(context),
       children: [
         ErpFilterToolbar(
           searchField: ErpToolbarSearch(
@@ -420,41 +569,109 @@ class _FacultyBoundDevicesViewState extends State<FacultyBoundDevicesView> {
           ],
         ),
         const SizedBox(height: 16),
-        Container(
-          decoration: AppTheme.glassDecoration(radius: 16),
-          clipBehavior: Clip.antiAlias,
-          child: widget.loading
-              ? const Padding(padding: EdgeInsets.all(48), child: Center(child: CircularProgressIndicator()))
-              : boundStudents.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.all(44),
+        if (widget.loading)
+          Container(
+            decoration: AppTheme.glassDecoration(radius: 16),
+            padding: const EdgeInsets.all(48),
+            child: const Center(child: CircularProgressIndicator()),
+          )
+        else if (boundStudents.isEmpty)
+          Container(
+            decoration: AppTheme.glassDecoration(radius: 16),
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: AppTheme.kietNavy.withValues(alpha: 0.08),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.phonelink_off_outlined, color: AppTheme.kietNavy, size: 22),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'No Bound Devices Found',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'When students enrolled in your courses bind a phone or browser, their device will appear here for inspection or unbinding.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppTheme.textMuted, fontSize: 12.5),
+                ),
+              ],
+            ),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 680) {
+                return Column(
+                  children: boundStudents.map((s) {
+                    final dev = s['activeDevice'] as Map<String, dynamic>? ?? const {};
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(14),
+                      decoration: AppTheme.glassDecoration(radius: 14),
                       child: Column(
-                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Container(
-                            width: 48,
-                            height: 48,
-                            decoration: BoxDecoration(
-                              color: AppTheme.kietNavy.withValues(alpha: 0.08),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(Icons.phonelink_off_outlined, color: AppTheme.kietNavy, size: 22),
-                          ),
-                          const SizedBox(height: 12),
-                          const Text(
-                            'No Bound Devices Found',
-                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                          Text('${s['fullName'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                          Text('${s['rollNo'] ?? 'No Roll'} • ${s['email'] ?? ''}', style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              const Icon(Icons.smartphone_rounded, size: 16, color: AppTheme.kietNavy),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  '${dev['deviceLabel'] ?? 'Registered Device'} (${(dev['platform'] as String? ?? 'unknown').toUpperCase()})',
+                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 4),
-                          const Text(
-                            'When students enrolled in your courses bind a phone or browser, their device will appear here for inspection or unbinding.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: AppTheme.textMuted, fontSize: 12.5),
+                          Text('ID: ${dev['maskedFingerprint'] ?? '••••'} • ${_formatDate(dev['registeredAt'] as String?)}',
+                              style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: AppTheme.textMuted)),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              OutlinedButton(
+                                onPressed: () => widget.onInspectStudent(s),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  minimumSize: const Size(0, 34),
+                                ),
+                                child: const Text('Details', style: TextStyle(fontSize: 12)),
+                              ),
+                              ElevatedButton.icon(
+                                onPressed: () => widget.onRemoveDevice(s),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppTheme.errorColor,
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  minimumSize: const Size(0, 34),
+                                ),
+                                icon: const Icon(Icons.link_off_rounded, size: 15),
+                                label: const Text('Remove Binding', style: TextStyle(fontSize: 12)),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                    )
-                  : ErpResponsiveDataTable(
+                    );
+                  }).toList(),
+                );
+              }
+              return Container(
+                decoration: AppTheme.glassDecoration(radius: 16),
+                clipBehavior: Clip.antiAlias,
+                child: ErpResponsiveDataTable(
                       minWidth: 800,
                       columnSpacing: 18,
                       horizontalMargin: 20,
@@ -560,8 +777,10 @@ class _FacultyBoundDevicesViewState extends State<FacultyBoundDevicesView> {
                               ],
                             );
                           }).toList(),
-                    ),
-        ),
+                ),
+              );
+            },
+          ),
       ],
     );
   }
@@ -806,6 +1025,7 @@ class _FacultyStudentDetailDialogState extends ConsumerState<FacultyStudentDetai
                           _infoCell('University Roll No', '${d['rollNo'] ?? '—'}'),
                           _infoCell('Username', d['username'] != null ? '@${d['username']}' : '—'),
                           _infoCell('Branch', '${d['branch'] ?? '—'}'),
+                          _infoCell('Year', d['year'] != null ? 'Year ${d['year']}' : '—'),
                           _infoCell('Semester', d['semester'] != null ? 'Semester ${d['semester']}' : '—'),
                           _infoCell('Section', '${d['section'] ?? '—'}'),
                           _infoCell("Father's Name", '${d['fatherName'] ?? '—'}'),
