@@ -116,12 +116,14 @@ class ScanController(
     fun getMyDashboard(): Map<String, Any> {
         val studentId = currentUserId()
         val enrollments = courseEnrollmentRepository.findByIdStudentId(studentId)
+        val enrollmentByCourse = enrollments.associateBy { it.id.courseId }
         val courseIds = enrollments.map { it.id.courseId }
         val courses = if (courseIds.isEmpty()) emptyList() else courseRepository.findAllById(courseIds).filter { it.isActive }
 
         val studentScans = scanRepository.findByStudentId(studentId)
         val presentSessionIds = studentScans.filter { it.finalStatus == ScanStatus.PRESENT }.map { it.sessionId }.toSet()
-        val flaggedSessionIds = studentScans.filter { it.finalStatus == ScanStatus.FLAGGED }.map { it.sessionId }.toSet()
+        val flaggedSessionIds = studentScans.filter { it.finalStatus == ScanStatus.FLAGGED }.map { it.sessionId }.toSet() - presentSessionIds
+        val scannedSessionIds = studentScans.map { it.sessionId }.toSet()
 
         var overallAttended = 0
         var overallTotal = 0
@@ -129,10 +131,14 @@ class ScanController(
 
         val courseSummaries = courses.map { course ->
             val cId = course.id!!
+            val enrolledAt = enrollmentByCourse[cId]?.enrolledAt
             val sessions = sessionRepository.findByCourseIdOrderByStartedAtAsc(cId)
-            val total = sessions.size
-            val attended = sessions.count { it.id in presentSessionIds }
-            val flagged = sessions.count { it.id in flaggedSessionIds }
+            val eligibleSessions = sessions.filter { sess ->
+                enrolledAt == null || !sess.startedAt.isBefore(enrolledAt) || sess.id in scannedSessionIds
+            }
+            val total = eligibleSessions.size
+            val attended = eligibleSessions.count { it.id in presentSessionIds }
+            val flagged = eligibleSessions.count { it.id in flaggedSessionIds }
             overallAttended += attended
             overallTotal += total
 

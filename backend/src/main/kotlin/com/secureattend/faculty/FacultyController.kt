@@ -373,18 +373,22 @@ class FacultyController(
             val course = courseMap[enrollment.id.courseId] ?: return@mapNotNull null
             val cid = course.id!!
             val courseSessions = sessionsByCourse[cid].orEmpty()
+            val enrolledAt = enrollment.enrolledAt
             var attended = 0
             var flagged = 0
+            var total = 0
             for (sess in courseSessions) {
                 val sid = sess.id ?: continue
                 val studentScans = scansBySession[sid].orEmpty().filter { it.studentId == studentId }
+                val isEligible = !sess.startedAt.isBefore(enrolledAt) || studentScans.isNotEmpty()
+                if (!isEligible) continue
+                total++
                 if (studentScans.any { it.finalStatus == ScanStatus.PRESENT }) {
                     attended++
                 } else if (studentScans.any { it.finalStatus == ScanStatus.FLAGGED }) {
                     flagged++
                 }
             }
-            val total = courseSessions.size
             val pct = if (total == 0) 100.0 else ((attended * 1000.0) / total).roundToInt() / 10.0
 
             FacultyStudentCourseItem(

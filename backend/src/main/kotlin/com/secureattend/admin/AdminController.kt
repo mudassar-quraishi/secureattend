@@ -1177,6 +1177,7 @@ class AdminController(
         val scanMap = scans.groupBy { it.studentId to it.sessionId }
 
         val enrollments = courseEnrollmentRepository.findByIdCourseId(courseId)
+        val enrolledAtByStudent = enrollments.associate { it.id.studentId to it.enrolledAt }
         val studentIds = enrollments.map { it.id.studentId }.distinct()
         val students = userRepository.findAllById(studentIds)
             .filter { it.role == UserRole.STUDENT }
@@ -1184,21 +1185,28 @@ class AdminController(
 
         val rows = students.map { st ->
             val stId = st.id!!
+            val enrolledAt = enrolledAtByStudent[stId]
             var attended = 0
+            var total = 0
             val marks = sessions.map { sess ->
                 val list = scanMap[stId to sess.id].orEmpty()
-                when {
-                    list.any { it.finalStatus == ScanStatus.PRESENT } -> {
-                        attended++
-                        "P"
+                val isEligible = (enrolledAt == null || !sess.startedAt.isBefore(enrolledAt)) || list.isNotEmpty()
+                if (!isEligible) {
+                    "—"
+                } else {
+                    total++
+                    when {
+                        list.any { it.finalStatus == ScanStatus.PRESENT } -> {
+                            attended++
+                            "P"
+                        }
+                        list.any { it.finalStatus == ScanStatus.FLAGGED } -> "F"
+                        list.any { it.finalStatus == ScanStatus.REJECTED } -> "R"
+                        else -> "A"
                     }
-                    list.any { it.finalStatus == ScanStatus.FLAGGED } -> "F"
-                    list.any { it.finalStatus == ScanStatus.REJECTED } -> "R"
-                    else -> "A"
                 }
             }
-            val total = sessions.size
-            val pct = if (total == 0) 0.0 else ((attended * 1000.0 / total).roundToInt() / 10.0)
+            val pct = if (total == 0) 100.0 else ((attended * 1000.0 / total).roundToInt() / 10.0)
             MatrixStudentRow(
                 studentId = stId,
                 fullName = st.fullName,
@@ -1233,6 +1241,7 @@ class AdminController(
             val matrix = buildCourseMatrix(course)
             if (matrix.sessions.isEmpty()) continue
             for (row in matrix.students) {
+                if (row.totalSessions == 0) continue
                 if (row.attendancePercentage < threshold) {
                     items += ShortageReportItem(
                         studentId = row.studentId,

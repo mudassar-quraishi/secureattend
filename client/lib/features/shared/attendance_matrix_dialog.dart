@@ -233,8 +233,9 @@ class _AttendanceMatrixDialogState extends ConsumerState<AttendanceMatrixDialog>
                                   ],
                                   rows: students.map((st) {
                                     final marks = ((st['marks'] as List?) ?? []).map((e) => e.toString()).toList();
+                                    final totalSessionsForStudent = (st['totalSessions'] as num?)?.toInt() ?? sessions.length;
                                     final pct = (st['attendancePercentage'] as num?)?.toDouble() ?? 0.0;
-                                    final safe = pct >= 75.0 || sessions.isEmpty;
+                                    final safe = pct >= 75.0 || totalSessionsForStudent == 0;
                                     return DataRow(
                                       cells: [
                                         DataCell(Text('${st['rollNo'] ?? '—'}', style: const TextStyle(fontFamily: 'monospace'))),
@@ -245,7 +246,9 @@ class _AttendanceMatrixDialogState extends ConsumerState<AttendanceMatrixDialog>
                                               ? AppTheme.successColor
                                               : mark == 'F'
                                                   ? AppTheme.warningColor
-                                                  : AppTheme.errorColor;
+                                                  : mark == '—'
+                                                      ? AppTheme.textMuted
+                                                      : AppTheme.errorColor;
                                           return DataCell(
                                             InkWell(
                                               onTap: () => _manualOverride(st, sessions[i], mark),

@@ -1643,4 +1643,218 @@ class ProductionReadinessIntegrationTest {
         }
         assertTrue(userRepository.existsById(creatorAdmin.id!!))
     }
+
+    @Test
+    fun `attendance percentage excludes sessions held before student enrolled and counts approved flagged scan once`() {
+        val suffix = UUID.randomUUID().toString().take(6)
+        val now = java.time.Instant.now()
+
+        val admin = userRepository.save(
+            User(
+                email = "adm_att_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Attendance Admin",
+                role = UserRole.ADMIN,
+                status = UserStatus.ACTIVE
+            )
+        )
+        val faculty = userRepository.save(
+            User(
+                email = "fac_att_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Attendance Faculty",
+                role = UserRole.FACULTY,
+                status = UserStatus.ACTIVE,
+                branch = "MCA"
+            )
+        )
+        val earlyStudent = userRepository.save(
+            User(
+                email = "stu_early_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Early Student",
+                rollNo = "001",
+                role = UserRole.STUDENT,
+                status = UserStatus.ACTIVE,
+                branch = "MCA"
+            )
+        )
+        val lateStudent = userRepository.save(
+            User(
+                email = "stu_late_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Late Student",
+                rollNo = "002",
+                role = UserRole.STUDENT,
+                status = UserStatus.ACTIVE,
+                branch = "MCA"
+            )
+        )
+        val course = courseRepository.save(
+            Course(
+                code = "ATT-${suffix.uppercase()}",
+                name = "Attendance Calculation Course",
+                branch = "MCA",
+                facultyId = faculty.id,
+                createdBy = admin.id!!
+            )
+        )
+        courseEnrollmentRepository.save(
+            CourseEnrollment(
+                id = CourseEnrollmentId(studentId = earlyStudent.id!!, courseId = course.id!!),
+                enrolledAt = now.minusSeconds(1200)
+            )
+        )
+        courseEnrollmentRepository.save(
+            CourseEnrollment(
+                id = CourseEnrollmentId(studentId = lateStudent.id!!, courseId = course.id!!),
+                enrolledAt = now.minusSeconds(480)
+            )
+        )
+
+        // Session 1 started BEFORE lateStudent enrolled (earlyStudent attended; lateStudent was not enrolled yet)
+        val sessionBeforeEnrollment = sessionRepository.save(
+            Session(
+                courseId = course.id!!,
+                facultyId = faculty.id!!,
+                geofenceLat = 28.7520,
+                geofenceLon = 77.4987,
+                geofenceRadiusMeters = 50,
+                qrRotationSeconds = 10,
+                status = SessionStatus.CLOSED,
+                startedAt = now.minusSeconds(600),
+                closedAt = now.minusSeconds(470)
+            )
+        )
+        scanRepository.save(
+            Scan(
+                sessionId = sessionBeforeEnrollment.id!!,
+                studentId = earlyStudent.id!!,
+                finalStatus = ScanStatus.PRESENT,
+                deviceFingerprint = "fp-early-$suffix",
+                locationLat = 28.7520,
+                locationLon = 77.4987
+            )
+        )
+
+        // Session 2 started AFTER lateStudent enrolled; lateStudent initially FLAGGED then APPROVED to PRESENT
+        val sessionFlaggedThenApproved = sessionRepository.save(
+            Session(
+                courseId = course.id!!,
+                facultyId = faculty.id!!,
+                geofenceLat = 28.7520,
+                geofenceLon = 77.4987,
+                geofenceRadiusMeters = 50,
+                qrRotationSeconds = 10,
+                status = SessionStatus.CLOSED,
+                startedAt = now.minusSeconds(300),
+                closedAt = now.minusSeconds(180)
+            )
+        )
+        val flaggedScan = scanRepository.save(
+            Scan(
+                sessionId = sessionFlaggedThenApproved.id!!,
+                studentId = lateStudent.id!!,
+                finalStatus = ScanStatus.FLAGGED,
+                deviceFingerprint = "fp-late-1-$suffix",
+                locationLat = 28.7520,
+                locationLon = 77.4987
+            )
+        )
+        reviewQueueRepository.save(
+            ReviewQueueEntry(
+                scanId = flaggedScan.id!!,
+                flaggedReason = "Liveness check failed"
+            )
+        )
+
+        // Session 3 started AFTER lateStudent enrolled; lateStudent marked PRESENT directly
+        val sessionPresent = sessionRepository.save(
+            Session(
+                courseId = course.id!!,
+                facultyId = faculty.id!!,
+                geofenceLat = 28.7520,
+                geofenceLon = 77.4987,
+                geofenceRadiusMeters = 50,
+                qrRotationSeconds = 10,
+                status = SessionStatus.ACTIVE,
+                startedAt = now.minusSeconds(120)
+            )
+        )
+        scanRepository.save(
+            Scan(
+                sessionId = sessionPresent.id!!,
+                studentId = lateStudent.id!!,
+                finalStatus = ScanStatus.PRESENT,
+                deviceFingerprint = "fp-late-2-$suffix",
+                locationLat = 28.7520,
+                locationLon = 77.4987
+            )
+        )
+
+        val adminToken = jwtService.generateAccessToken(admin.id!!, admin.email, admin.role)
+        val facultyToken = jwtService.generateAccessToken(faculty.id!!, faculty.email, faculty.role)
+        val lateStudentToken = jwtService.generateAccessToken(lateStudent.id!!, lateStudent.email, lateStudent.role)
+
+        // Faculty approves the flagged scan
+        mockMvc.patch("/api/review/${flaggedScan.id}") {
+            header("Authorization", "Bearer $facultyToken")
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"decision":"APPROVED","notes":"Verified in class"}"""
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.newStatus") { value("PRESENT") }
+        }
+
+        // Student dashboard: 2 / 2 = 100.0% (excludes Session 1 held before enrollment)
+        mockMvc.get("/api/scan/my-dashboard") {
+            header("Authorization", "Bearer $lateStudentToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.overallPercentage") { value(100.0) }
+            jsonPath("$.totalAttended") { value(2) }
+            jsonPath("$.totalSessions") { value(2) }
+            jsonPath("$.courses[0].attendedSessions") { value(2) }
+            jsonPath("$.courses[0].flaggedSessions") { value(0) }
+            jsonPath("$.courses[0].totalSessions") { value(2) }
+            jsonPath("$.courses[0].attendancePercentage") { value(100.0) }
+        }
+
+        // Faculty student detail matches 2 / 2 = 100.0%
+        mockMvc.get("/api/faculty/students/${lateStudent.id}") {
+            header("Authorization", "Bearer $facultyToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.assignedCourses[0].attendedSessions") { value(2) }
+            jsonPath("$.assignedCourses[0].flaggedSessions") { value(0) }
+            jsonPath("$.assignedCourses[0].totalSessions") { value(2) }
+            jsonPath("$.assignedCourses[0].attendancePercentage") { value(100.0) }
+        }
+
+        // Admin course attendance matrix shows "—" for pre-enrollment session and 2/2 = 100.0% for lateStudent,
+        // while earlyStudent remains 1/3 = 33.3%
+        mockMvc.get("/api/admin/courses/${course.id}/attendance-matrix") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.students[?(@.studentId=='${earlyStudent.id}')].attendedCount") { value(1) }
+            jsonPath("$.students[?(@.studentId=='${earlyStudent.id}')].totalSessions") { value(3) }
+            jsonPath("$.students[?(@.studentId=='${earlyStudent.id}')].attendancePercentage") { value(33.3) }
+            jsonPath("$.students[?(@.studentId=='${lateStudent.id}')].marks[0]") { value("—") }
+            jsonPath("$.students[?(@.studentId=='${lateStudent.id}')].marks[1]") { value("P") }
+            jsonPath("$.students[?(@.studentId=='${lateStudent.id}')].marks[2]") { value("P") }
+            jsonPath("$.students[?(@.studentId=='${lateStudent.id}')].attendedCount") { value(2) }
+            jsonPath("$.students[?(@.studentId=='${lateStudent.id}')].totalSessions") { value(2) }
+            jsonPath("$.students[?(@.studentId=='${lateStudent.id}')].attendancePercentage") { value(100.0) }
+        }
+
+        // Shortage report includes earlyStudent (33.3%) and excludes lateStudent (100.0%)
+        mockMvc.get("/api/admin/reports/shortages?threshold=75") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$[?(@.studentId=='${earlyStudent.id}' && @.courseId=='${course.id}')]") { isNotEmpty() }
+            jsonPath("$[?(@.studentId=='${lateStudent.id}' && @.courseId=='${course.id}')]") { isEmpty() }
+        }
+    }
 }
