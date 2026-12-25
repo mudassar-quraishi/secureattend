@@ -351,6 +351,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
       ErpNavItem(
         id: 'dashboard',
         label: 'Academic Dashboard',
+        shortLabel: 'Dashboard',
         icon: Icons.dashboard_outlined,
         badge: liveUnmarked > 0 ? '$liveUnmarked Live' : null,
         badgeColor: AppTheme.kietOrange,
@@ -358,21 +359,24 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
       const ErpNavItem(
         id: 'scan',
         label: 'Mark Attendance',
+        shortLabel: 'Scan',
         icon: Icons.qr_code_scanner_rounded,
       ),
       const ErpNavItem(
         id: 'setup',
         label: 'Biometric & Device ID',
+        shortLabel: 'Setup',
         icon: Icons.verified_user_outlined,
       ),
     ];
 
     final currentMeta = navItems.firstWhere((n) => n.id == _selectedNav, orElse: () => navItems.first);
+    final compact = isMobileViewport(context);
 
     return ErpShell(
       portalTitle: 'Student Portal',
       breadcrumb: 'KIET SecureAttend Student / ${currentMeta.label}',
-      pageTitle: currentMeta.label,
+      pageTitle: compact ? (currentMeta.shortLabel ?? currentMeta.label) : currentMeta.label,
       navItems: navItems,
       selectedNavId: _selectedNav,
       onNavSelected: (id) {
@@ -382,6 +386,32 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
           setState(() => _selectedNav = id);
         }
       },
+      mobileHeaderActions: [
+        IconButton(
+          onPressed: _startScanFlow,
+          icon: const Icon(Icons.qr_code_scanner_rounded, color: AppTheme.kietOrange, size: 22),
+          constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+          padding: EdgeInsets.zero,
+          tooltip: 'Scan QR',
+        ),
+        IconButton(
+          onPressed: () => _showAttendanceHistoryModal(context),
+          icon: const Icon(Icons.history_rounded, color: AppTheme.kietNavy, size: 22),
+          constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+          padding: EdgeInsets.zero,
+          tooltip: 'Attendance History',
+        ),
+        IconButton(
+          onPressed: () {
+            _checkEnrollment();
+            _loadDashboard();
+          },
+          icon: const Icon(Icons.refresh_rounded, color: AppTheme.kietNavy, size: 21),
+          constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+          padding: EdgeInsets.zero,
+          tooltip: 'Refresh',
+        ),
+      ],
       headerActions: [
         ElevatedButton.icon(
           onPressed: _startScanFlow,
@@ -404,11 +434,12 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
           tooltip: 'Refresh',
         ),
       ],
-      child: _selectedNav == 'scan' ? Padding(padding: const EdgeInsets.all(24), child: _buildIdleView()) : _buildStudentDashboardView(authState),
+      child: _selectedNav == 'scan' ? Padding(padding: erpContentPadding(context), child: _buildIdleView()) : _buildStudentDashboardView(authState),
     );
   }
 
   Widget _buildStudentDashboardView(AuthState authState) {
+    final compact = isMobileViewport(context);
     final needsEnrollment = _enrollmentChecked && (!_faceEnrolled || !_deviceRegistered);
     final overallPct = (_dashboard?['overallPercentage'] as num?)?.toDouble() ?? 100.0;
     final totalAttended = (_dashboard?['totalAttended'] as num?)?.toInt() ?? 0;
@@ -418,150 +449,89 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
     final standingSafe = overallPct >= 75.0 || totalSessions == 0;
 
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: erpContentPadding(context),
       children: [
         if (needsEnrollment)
           Container(
-            margin: const EdgeInsets.only(bottom: 18),
-            padding: const EdgeInsets.all(16),
+            margin: EdgeInsets.only(bottom: compact ? 12 : 18),
+            padding: EdgeInsets.all(compact ? 12 : 16),
             decoration: BoxDecoration(
               color: AppTheme.kietOrangeSoft,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: AppTheme.kietOrange.withValues(alpha: 0.35)),
             ),
-            child: Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: AppTheme.kietOrange.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(Icons.warning_amber_rounded, color: AppTheme.kietOrange),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Text(
-                    'Onboarding required: ${[if (!_faceEnrolled) 'Face not enrolled', if (!_deviceRegistered) 'Device not bound'].join(' • ')}',
-                    style: const TextStyle(color: AppTheme.textObsidian, fontWeight: FontWeight.w600),
-                  ),
-                ),
-                ElevatedButton(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final narrow = constraints.maxWidth < 460;
+                final msgRow = Row(
+                  children: [
+                    Container(
+                      width: compact ? 34 : 38,
+                      height: compact ? 34 : 38,
+                      decoration: BoxDecoration(
+                        color: AppTheme.kietOrange.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.warning_amber_rounded, color: AppTheme.kietOrange, size: 20),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Onboarding required: ${[if (!_faceEnrolled) 'Face not enrolled', if (!_deviceRegistered) 'Device not bound'].join(' • ')}',
+                        style: TextStyle(
+                          color: AppTheme.textObsidian,
+                          fontWeight: FontWeight.w600,
+                          fontSize: compact ? 12.5 : 13.5,
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+                final btn = ElevatedButton(
                   onPressed: () => context.go('/student/enrollment'),
                   style: ElevatedButton.styleFrom(backgroundColor: AppTheme.kietOrange),
                   child: const Text('Complete Setup'),
-                ),
-              ],
+                );
+                if (narrow) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [msgRow, const SizedBox(height: 10), btn],
+                  );
+                }
+                return Row(children: [Expanded(child: msgRow), const SizedBox(width: 12), btn]);
+              },
             ),
           ),
 
         // Modern KIET Student Attendance Hero Card
         Container(
-          margin: const EdgeInsets.only(bottom: 20),
-          padding: const EdgeInsets.all(22),
-          decoration: AppTheme.flameGlowDecoration(radius: 18),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ErpStatusPill(
-                      text: totalSessions == 0
-                          ? 'NO LECTURES YET'
-                          : standingSafe
-                              ? 'ABOVE 75% TARGET'
-                              : 'BELOW 75% THRESHOLD',
-                      color: standingSafe ? AppTheme.successColor : AppTheme.kietOrange,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Welcome, ${authState.fullName ?? 'Student'}',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.4,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      totalSessions == 0
-                          ? '${courses.length} enrolled courses • Ready for live attendance scans'
-                          : '$totalAttended attended out of $totalSessions held sessions across ${courses.length} subjects',
-                      style: TextStyle(color: Colors.white.withValues(alpha: 0.75), fontSize: 13),
-                    ),
-                    const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        ElevatedButton.icon(
-                          onPressed: _startScanFlow,
-                          style: ElevatedButton.styleFrom(backgroundColor: AppTheme.kietOrange),
-                          icon: const Icon(Icons.qr_code_scanner_rounded, size: 17),
-                          label: const Text('Scan Lecture QR'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: _showManualTokenDialog,
-                          style: OutlinedButton.styleFrom(
-                            backgroundColor: Colors.white.withValues(alpha: 0.14),
-                            foregroundColor: Colors.white,
-                            side: BorderSide(color: Colors.white.withValues(alpha: 0.3)),
-                          ),
-                          icon: const Icon(Icons.keyboard_alt_outlined, size: 16, color: Colors.white),
-                          label: const Text('Enter QR ID'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: _fetchingLocation ? null : _fetchCurrentLocationForDashboard,
-                          style: OutlinedButton.styleFrom(
-                            backgroundColor: Colors.white.withValues(alpha: 0.14),
-                            foregroundColor: Colors.white,
-                            side: BorderSide(color: Colors.white.withValues(alpha: 0.3)),
-                          ),
-                          icon: _fetchingLocation
-                              ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                )
-                              : const Icon(Icons.my_location_rounded, size: 16, color: Colors.white),
-                          label: Text(_fetchingLocation ? 'Locating...' : 'Fetch Current Location'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: () => _showAttendanceHistoryModal(context),
-                          style: OutlinedButton.styleFrom(
-                            backgroundColor: Colors.white.withValues(alpha: 0.1),
-                            foregroundColor: Colors.white,
-                            side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
-                          ),
-                          icon: const Icon(Icons.history_rounded, size: 16, color: Colors.white),
-                          label: const Text('Scan History'),
-                        ),
-                      ],
-                    ),
-                  ],
+          margin: EdgeInsets.only(bottom: compact ? 14 : 20),
+          padding: EdgeInsets.all(compact ? 16 : 22),
+          decoration: AppTheme.flameGlowDecoration(radius: compact ? 15 : 18),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final narrow = constraints.maxWidth < 520;
+              final scoreBadge = Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: narrow ? 14 : 20,
+                  vertical: narrow ? 10 : 16,
                 ),
-              ),
-              const SizedBox(width: 20),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(narrow ? 12 : 16),
                   border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
                 ),
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       '${overallPct.toStringAsFixed(1)}%',
-                      style: const TextStyle(
+                      style: TextStyle(
                         color: Colors.white,
-                        fontSize: 30,
+                        fontSize: narrow ? 22 : 30,
                         fontWeight: FontWeight.w800,
-                        letterSpacing: -1,
-                        fontFeatures: [FontFeature.tabularFigures()],
+                        letterSpacing: -0.8,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -569,15 +539,125 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                       'OVERALL',
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.7),
-                        fontSize: 10.5,
+                        fontSize: 10,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 1,
                       ),
                     ),
                   ],
                 ),
-              ),
-            ],
+              );
+              final textBlock = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            ErpStatusPill(
+                              text: totalSessions == 0
+                                  ? 'NO LECTURES YET'
+                                  : standingSafe
+                                      ? 'ABOVE 75% TARGET'
+                                      : 'BELOW 75% THRESHOLD',
+                              color: standingSafe ? AppTheme.successColor : AppTheme.kietOrange,
+                            ),
+                            SizedBox(height: compact ? 10 : 12),
+                            Text(
+                              'Welcome, ${authState.fullName ?? 'Student'}',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: compact ? 17.5 : 20,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.4,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (narrow) ...[
+                        const SizedBox(width: 10),
+                        scoreBadge,
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    totalSessions == 0
+                        ? '${courses.length} enrolled courses • Ready for live attendance scans'
+                        : '$totalAttended attended out of $totalSessions held sessions across ${courses.length} subjects',
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: compact ? 12 : 13),
+                  ),
+                  SizedBox(height: compact ? 14 : 16),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ElevatedButton.icon(
+                        onPressed: _startScanFlow,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.kietOrange,
+                          padding: EdgeInsets.symmetric(horizontal: compact ? 13 : 18, vertical: compact ? 10 : 12),
+                        ),
+                        icon: const Icon(Icons.qr_code_scanner_rounded, size: 16),
+                        label: const Text('Scan Lecture QR'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _showManualTokenDialog,
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: Colors.white.withValues(alpha: 0.14),
+                          foregroundColor: Colors.white,
+                          padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 15, vertical: compact ? 10 : 11),
+                          side: BorderSide(color: Colors.white.withValues(alpha: 0.3)),
+                        ),
+                        icon: const Icon(Icons.keyboard_alt_outlined, size: 16, color: Colors.white),
+                        label: const Text('Enter QR ID'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _fetchingLocation ? null : _fetchCurrentLocationForDashboard,
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: Colors.white.withValues(alpha: 0.14),
+                          foregroundColor: Colors.white,
+                          padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 15, vertical: compact ? 10 : 11),
+                          side: BorderSide(color: Colors.white.withValues(alpha: 0.3)),
+                        ),
+                        icon: _fetchingLocation
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.my_location_rounded, size: 16, color: Colors.white),
+                        label: Text(_fetchingLocation ? 'Locating...' : (compact ? 'Location' : 'Fetch Current Location')),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => _showAttendanceHistoryModal(context),
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: Colors.white.withValues(alpha: 0.1),
+                          foregroundColor: Colors.white,
+                          padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 15, vertical: compact ? 10 : 11),
+                          side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+                        ),
+                        icon: const Icon(Icons.history_rounded, size: 16, color: Colors.white),
+                        label: const Text('History'),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+
+              if (narrow) return textBlock;
+              return Row(
+                children: [
+                  Expanded(child: textBlock),
+                  const SizedBox(width: 20),
+                  scoreBadge,
+                ],
+              );
+            },
           ),
         ),
 
@@ -588,75 +668,96 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
           final geoCheck = _geofenceChecks[sessionId];
           final radius = (live['geofenceRadiusMeters'] as num?)?.toInt();
           return Container(
-            margin: const EdgeInsets.only(bottom: 16),
-            padding: const EdgeInsets.all(18),
+            margin: EdgeInsets.only(bottom: compact ? 12 : 16),
+            padding: EdgeInsets.all(compact ? 14 : 18),
             decoration: AppTheme.glassDecoration(
-              radius: 16,
+              radius: compact ? 14 : 16,
               borderColor: marked ? AppTheme.successColor.withValues(alpha: 0.5) : AppTheme.kietOrange.withValues(alpha: 0.6),
               glow: !marked,
             ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final narrow = constraints.maxWidth < 500;
+                final infoCol = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        ErpStatusPill(
+                          text: marked ? 'ATTENDANCE RECORDED' : 'LECTURE LIVE NOW',
+                          color: marked ? AppTheme.successColor : AppTheme.kietOrange,
+                        ),
+                        if (geoCheck != null && geoCheck['error'] == null)
                           ErpStatusPill(
-                            text: marked ? 'ATTENDANCE RECORDED' : 'LECTURE LIVE NOW',
-                            color: marked ? AppTheme.successColor : AppTheme.kietOrange,
+                            text: geoCheck['withinGeofence'] == true
+                                ? 'IN GEOFENCE (${(geoCheck['distanceMeters'] as num?)?.toStringAsFixed(0)}m)'
+                                : 'OUTSIDE (${(geoCheck['distanceMeters'] as num?)?.toStringAsFixed(0)}m/${geoCheck['radiusMeters']}m)',
+                            color: geoCheck['withinGeofence'] == true
+                                ? AppTheme.successColor
+                                : AppTheme.errorColor,
+                          )
+                        else if (radius != null)
+                          ErpStatusPill(
+                            text: 'RADIUS: ${radius}m',
+                            color: AppTheme.kietNavy,
                           ),
-                          if (geoCheck != null && geoCheck['error'] == null)
-                            ErpStatusPill(
-                              text: geoCheck['withinGeofence'] == true
-                                  ? 'IN GEOFENCE (${(geoCheck['distanceMeters'] as num?)?.toStringAsFixed(0)}m)'
-                                  : 'OUTSIDE (${(geoCheck['distanceMeters'] as num?)?.toStringAsFixed(0)}m/${geoCheck['radiusMeters']}m)',
-                              color: geoCheck['withinGeofence'] == true
-                                  ? AppTheme.successColor
-                                  : AppTheme.errorColor,
-                            )
-                          else if (radius != null)
-                            ErpStatusPill(
-                              text: 'RADIUS: ${radius}m',
-                              color: AppTheme.kietNavy,
-                            ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '${live['courseCode']} — ${live['courseName']}',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: compact ? 14.5 : 15.5),
+                    ),
+                    Text(
+                      'Instructor: ${live['facultyName'] ?? 'Faculty'}',
+                      style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                    ),
+                  ],
+                );
+                final actionBtns = marked
+                    ? null
+                    : Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: _showManualTokenDialog,
+                            icon: const Icon(Icons.keyboard_alt_outlined, size: 16),
+                            label: const Text('Enter QR ID'),
+                          ),
+                          ElevatedButton.icon(
+                            onPressed: _startScanFlow,
+                            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.kietOrange),
+                            icon: const Icon(Icons.qr_code_scanner, size: 16),
+                            label: const Text('Mark Now'),
+                          ),
                         ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        '${live['courseCode']} — ${live['courseName']}',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
-                      ),
-                      Text(
-                        'Instructor: ${live['facultyName'] ?? 'Faculty'}',
-                        style: const TextStyle(color: AppTheme.textMuted, fontSize: 12.5),
-                      ),
-                    ],
-                  ),
-                ),
-                if (!marked)
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                      );
+                if (narrow) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      OutlinedButton.icon(
-                        onPressed: _showManualTokenDialog,
-                        icon: const Icon(Icons.keyboard_alt_outlined, size: 16),
-                        label: const Text('Enter QR ID'),
-                      ),
-                      ElevatedButton.icon(
-                        onPressed: _startScanFlow,
-                        style: ElevatedButton.styleFrom(backgroundColor: AppTheme.kietOrange),
-                        icon: const Icon(Icons.qr_code_scanner, size: 16),
-                        label: const Text('Mark Now'),
-                      ),
+                      infoCol,
+                      if (actionBtns != null) ...[
+                        const SizedBox(height: 12),
+                        actionBtns,
+                      ],
                     ],
-                  ),
-              ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: infoCol),
+                    if (actionBtns != null) ...[
+                      const SizedBox(width: 12),
+                      actionBtns,
+                    ],
+                  ],
+                );
+              },
             ),
           );
         }),
@@ -726,23 +827,25 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
         ),
         const SizedBox(height: 20),
 
-        // Subject-wise attendance container
+          // Subject-wise attendance container
         Container(
-          padding: const EdgeInsets.all(20),
-          decoration: AppTheme.glassDecoration(radius: 16),
+          padding: EdgeInsets.all(compact ? 14 : 20),
+          decoration: AppTheme.glassDecoration(radius: compact ? 14 : 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Enrolled Subjects', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
-                        Text('Subject-wise attendance tracking against 75% requirement', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
-                      ],
-                    ),
+                  const Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Enrolled Subjects', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                      Text('Subject-wise attendance vs 75% target', style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+                    ],
                   ),
                   TextButton.icon(
                     onPressed: () => _showAttendanceHistoryModal(context),
@@ -751,12 +854,12 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                   ),
                 ],
               ),
-              const Divider(height: 20),
+              const Divider(height: 18),
               if (_loadingDashboard)
                 const Padding(padding: EdgeInsets.all(28), child: Center(child: CircularProgressIndicator()))
               else if (courses.isEmpty)
                 const Padding(
-                  padding: EdgeInsets.all(24),
+                  padding: EdgeInsets.all(20),
                   child: Text('You are not enrolled in any active courses yet.', style: TextStyle(color: AppTheme.textMuted)),
                 )
               else
@@ -766,8 +869,8 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                   final total = (c['totalSessions'] as num?)?.toInt() ?? 0;
                   final safe = pct >= 75.0 || total == 0;
                   return Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(14),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: EdgeInsets.all(compact ? 12 : 14),
                     decoration: BoxDecoration(
                       color: AppTheme.surfaceFrosted,
                       borderRadius: BorderRadius.circular(12),
@@ -776,25 +879,35 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          alignment: WrapAlignment.spaceBetween,
                           children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
-                              decoration: BoxDecoration(
-                                color: AppTheme.kietNavySoft,
-                                borderRadius: BorderRadius.circular(7),
-                              ),
-                              child: Text(
-                                '${c['courseCode'] ?? ''}',
-                                style: const TextStyle(color: AppTheme.kietNavy, fontWeight: FontWeight.w800, fontSize: 11.5),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                '${c['courseName'] ?? ''}',
-                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                              ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.kietNavySoft,
+                                    borderRadius: BorderRadius.circular(7),
+                                  ),
+                                  child: Text(
+                                    '${c['courseCode'] ?? ''}',
+                                    style: const TextStyle(color: AppTheme.kietNavy, fontWeight: FontWeight.w800, fontSize: 11),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    '${c['courseName'] ?? ''}',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: compact ? 13 : 14),
+                                  ),
+                                ),
+                              ],
                             ),
                             ErpStatusPill(
                               text: total == 0 ? 'No lectures yet' : '$attended/$total (${pct.toStringAsFixed(1)}%)',
@@ -915,15 +1028,15 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                 ),
               ),
           Container(
-            width: 170,
-            height: 170,
+            width: isMobileViewport(context) ? 142 : 170,
+            height: isMobileViewport(context) ? 142 : 170,
             decoration: BoxDecoration(
               gradient: const LinearGradient(
                 colors: [AppTheme.primaryColor, AppTheme.primaryDark],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
-              borderRadius: BorderRadius.circular(44),
+              borderRadius: BorderRadius.circular(isMobileViewport(context) ? 36 : 44),
               boxShadow: [
                 BoxShadow(
                   color: AppTheme.primaryColor.withValues(alpha: 0.38),
@@ -941,18 +1054,18 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
             child: Material(
               color: Colors.transparent,
               child: InkWell(
-                borderRadius: BorderRadius.circular(44),
+                borderRadius: BorderRadius.circular(isMobileViewport(context) ? 36 : 44),
                 onTap: _startScanFlow,
-                child: const Column(
+                child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.qr_code_scanner, size: 58, color: Colors.white),
-                    SizedBox(height: 10),
+                    Icon(Icons.qr_code_scanner, size: isMobileViewport(context) ? 48 : 58, color: Colors.white),
+                    const SizedBox(height: 8),
                     Text(
                       'Scan QR',
                       style: TextStyle(
                         color: Colors.white,
-                        fontSize: 17,
+                        fontSize: isMobileViewport(context) ? 15.5 : 17,
                         fontWeight: FontWeight.bold,
                         letterSpacing: 0.5,
                       ),
@@ -1000,32 +1113,26 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
           ),
 
           // Step indicators
-          const SizedBox(height: 40),
+          SizedBox(height: isMobileViewport(context) ? 24 : 40),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            padding: EdgeInsets.symmetric(horizontal: isMobileViewport(context) ? 12 : 16, vertical: 12),
             decoration: BoxDecoration(
               color: AppTheme.surfaceFrosted,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: AppTheme.borderSilver),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 _stepChip(Icons.qr_code, 'QR Token'),
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 6),
-                  child: Icon(Icons.arrow_forward_ios, size: 10, color: AppTheme.borderSilver),
-                ),
+                const Icon(Icons.arrow_forward_ios, size: 10, color: AppTheme.borderSilver),
                 _stepChip(Icons.face, 'Biometric'),
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 6),
-                  child: Icon(Icons.arrow_forward_ios, size: 10, color: AppTheme.borderSilver),
-                ),
+                const Icon(Icons.arrow_forward_ios, size: 10, color: AppTheme.borderSilver),
                 _stepChip(Icons.location_on, 'Geofence'),
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 6),
-                  child: Icon(Icons.arrow_forward_ios, size: 10, color: AppTheme.borderSilver),
-                ),
+                const Icon(Icons.arrow_forward_ios, size: 10, color: AppTheme.borderSilver),
                 _stepChip(Icons.shield, 'Verified'),
               ],
             ),

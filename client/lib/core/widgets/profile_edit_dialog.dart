@@ -345,12 +345,17 @@ class _ProfileEditDialogState extends ConsumerState<ProfileEditDialog> {
             ? 'Faculty profile updates require Administrator approval before taking effect.'
             : 'Student profile updates require approval from an assigned Faculty member or an Administrator.';
 
+    final compact = MediaQuery.sizeOf(context).width < 600;
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      insetPadding: EdgeInsets.symmetric(horizontal: compact ? 10 : 24, vertical: compact ? 14 : 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(compact ? 14 : 18)),
       backgroundColor: Colors.white,
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 580, maxHeight: 700),
+        constraints: BoxConstraints(
+          maxWidth: 580,
+          maxHeight: MediaQuery.sizeOf(context).height * (compact ? 0.92 : 0.88),
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -927,14 +932,16 @@ class ErpProfileChangeRequestsCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+            padding: EdgeInsets.symmetric(horizontal: isMobileViewport(context) ? 14 : 18, vertical: 14),
             child: Row(
               children: [
                 const Icon(Icons.manage_accounts_outlined, color: AppTheme.kietOrange, size: 20),
                 const SizedBox(width: 10),
-                Text(
-                  '$title (${requests.length})',
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                Expanded(
+                  child: Text(
+                    '$title (${requests.length})',
+                    style: TextStyle(fontSize: isMobileViewport(context) ? 14 : 15, fontWeight: FontWeight.w700),
+                  ),
                 ),
               ],
             ),

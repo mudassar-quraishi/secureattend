@@ -174,13 +174,23 @@ class _CreateSessionScreenState extends ConsumerState<CreateSessionScreen> {
       ErpNavItem(id: 'review', label: 'Biometric Review', icon: Icons.rate_review_outlined),
     ];
 
+    final compact = isMobileViewport(context);
     return ErpShell(
       portalTitle: 'Faculty Portal',
       breadcrumb: 'KIET SecureAttend Faculty / Start Attendance Session',
-      pageTitle: 'Start Attendance Session',
+      pageTitle: compact ? 'Start Session' : 'Start Attendance Session',
       navItems: navItems,
       selectedNavId: 'sessions',
       onNavSelected: (_) => context.go('/faculty/sessions'),
+      mobileHeaderActions: [
+        IconButton(
+          onPressed: () => context.go('/faculty/sessions'),
+          icon: const Icon(Icons.arrow_back_rounded, color: AppTheme.kietNavy, size: 21),
+          constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+          padding: EdgeInsets.zero,
+          tooltip: 'Back to Sessions',
+        ),
+      ],
       headerActions: [
         OutlinedButton.icon(
           onPressed: () => context.go('/faculty/sessions'),
@@ -190,12 +200,12 @@ class _CreateSessionScreenState extends ConsumerState<CreateSessionScreen> {
       ],
       child: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
+          padding: erpContentPadding(context),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 640),
             child: Container(
-              padding: const EdgeInsets.all(26),
-              decoration: AppTheme.glassDecoration(radius: 16),
+              padding: EdgeInsets.all(compact ? 14 : 26),
+              decoration: AppTheme.glassDecoration(radius: compact ? 14 : 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

@@ -91,8 +91,8 @@ class _AttendanceMatrixDialogState extends ConsumerState<AttendanceMatrixDialog>
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Manual Attendance Override (${widget.courseCode})'),
-        content: SizedBox(
-          width: 360,
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -144,49 +144,60 @@ class _AttendanceMatrixDialogState extends ConsumerState<AttendanceMatrixDialog>
     final sessions = (_matrix?['sessions'] as List?)?.cast<Map<String, dynamic>>() ?? [];
     final students = (_matrix?['students'] as List?)?.cast<Map<String, dynamic>>() ?? [];
 
+    final compact = isMobileViewport(context);
     return Dialog(
-      insetPadding: const EdgeInsets.all(20),
+      insetPadding: EdgeInsets.all(compact ? 10 : 20),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 960, maxHeight: 620),
+        constraints: BoxConstraints(maxWidth: 960, maxHeight: MediaQuery.sizeOf(context).height * 0.88),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+              padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 20, vertical: compact ? 12 : 14),
               decoration: const BoxDecoration(
                 color: AppTheme.kietNavy,
                 borderRadius: BorderRadius.vertical(top: Radius.circular(10)),
               ),
-              child: Row(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${widget.courseCode} — ${widget.courseName}',
-                          style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700),
-                        ),
-                        Text(
-                          'Attendance Register Matrix (${sessions.length} sessions • ${students.length} students)',
-                          style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 12),
-                        ),
-                      ],
-                    ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${widget.courseCode} — ${widget.courseName}',
+                        style: TextStyle(color: Colors.white, fontSize: compact ? 14.5 : 16, fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        'Attendance Matrix (${sessions.length} sessions • ${students.length} students)',
+                        style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 11.5),
+                      ),
+                    ],
                   ),
-                  OutlinedButton.icon(
-                    onPressed: (_exporting || _loading) ? null : _exportExcel,
-                    icon: const Icon(Icons.download_rounded, size: 16, color: Colors.white),
-                    label: Text(_exporting ? 'Exporting...' : 'Export Excel', style: const TextStyle(color: Colors.white)),
-                    style: OutlinedButton.styleFrom(
-                      backgroundColor: AppTheme.kietOrange,
-                      side: BorderSide.none,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton(
-                    icon: const Icon(Icons.close, color: Colors.white),
-                    onPressed: () => Navigator.pop(context),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: (_exporting || _loading) ? null : _exportExcel,
+                        icon: const Icon(Icons.download_rounded, size: 15, color: Colors.white),
+                        label: Text(_exporting ? 'Exporting...' : (compact ? 'Export' : 'Export Excel'), style: const TextStyle(color: Colors.white, fontSize: 12.5)),
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: AppTheme.kietOrange,
+                          padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 14, vertical: 8),
+                          side: BorderSide.none,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        icon: const Icon(Icons.close, color: Colors.white),
+                        constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+                        padding: EdgeInsets.zero,
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ],
                   ),
                 ],
               ),

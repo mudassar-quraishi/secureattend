@@ -15,6 +15,11 @@ int? parsePhotoVersion(dynamic raw) {
   return int.tryParse(raw.toString());
 }
 
+/// Shared mobile breakpoint helpers (desktop layout remains unchanged at >= 600px / >= 960px).
+bool isMobileViewport(BuildContext context) => MediaQuery.sizeOf(context).width < 600;
+EdgeInsets erpContentPadding(BuildContext context) =>
+    isMobileViewport(context) ? const EdgeInsets.all(12) : const EdgeInsets.all(24);
+
 /// Reusable circular avatar that fetches JWT-protected profile photos via [ApiClient]
 /// when present and falls back cleanly to user initials.
 class ErpUserAvatar extends StatefulWidget {
@@ -138,6 +143,7 @@ class _ErpUserAvatarState extends State<ErpUserAvatar> {
 class ErpNavItem {
   final String id;
   final String label;
+  final String? shortLabel;
   final IconData icon;
   final String? badge;
   final Color? badgeColor;
@@ -145,6 +151,7 @@ class ErpNavItem {
   const ErpNavItem({
     required this.id,
     required this.label,
+    this.shortLabel,
     required this.icon,
     this.badge,
     this.badgeColor,
@@ -152,7 +159,7 @@ class ErpNavItem {
 }
 
 /// Shared KIET-styled modern institutional ERP shell with gradient navy sidebar on desktop
-/// and collapsible drawer navigation on mobile viewports.
+/// and collapsible drawer (+ compact bottom bar for <= 3 items) navigation on mobile viewports.
 class ErpShell extends ConsumerWidget {
   final String portalTitle;
   final String pageTitle;
@@ -161,6 +168,7 @@ class ErpShell extends ConsumerWidget {
   final String selectedNavId;
   final ValueChanged<String> onNavSelected;
   final List<Widget> headerActions;
+  final List<Widget>? mobileHeaderActions;
   final Widget child;
   final Widget? floatingActionButton;
 
@@ -173,6 +181,7 @@ class ErpShell extends ConsumerWidget {
     required this.selectedNavId,
     required this.onNavSelected,
     this.headerActions = const [],
+    this.mobileHeaderActions,
     required this.child,
     this.floatingActionButton,
   });
@@ -180,7 +189,11 @@ class ErpShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authStateProvider);
-    final isWide = MediaQuery.sizeOf(context).width >= 960;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isWide = screenWidth >= 960;
+    final isMobile = screenWidth < 600;
+    final showMobileBottomNav = isMobile && navItems.length <= 3 && navItems.length >= 2;
+    final currentNavIndex = navItems.indexWhere((n) => n.id == selectedNavId).clamp(0, navItems.length - 1);
 
     final sidebar = _ErpSidebar(
       portalTitle: portalTitle,
@@ -205,8 +218,42 @@ class ErpShell extends ConsumerWidget {
 
     return Scaffold(
       backgroundColor: AppTheme.canvasWhite,
-      drawer: isWide ? null : Drawer(child: sidebar),
+      drawer: isWide
+          ? null
+          : Drawer(
+              width: (screenWidth * 0.84).clamp(240.0, 290.0),
+              child: sidebar,
+            ),
       floatingActionButton: floatingActionButton,
+      bottomNavigationBar: showMobileBottomNav
+          ? Container(
+              decoration: const BoxDecoration(
+                color: AppTheme.cardLight,
+                border: Border(top: BorderSide(color: AppTheme.borderSilver)),
+              ),
+              child: SafeArea(
+                top: false,
+                child: NavigationBar(
+                  height: 62,
+                  backgroundColor: AppTheme.cardLight,
+                  elevation: 0,
+                  indicatorColor: AppTheme.kietNavySoft,
+                  labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+                  selectedIndex: currentNavIndex,
+                  onDestinationSelected: (idx) => onNavSelected(navItems[idx].id),
+                  destinations: navItems
+                      .map(
+                        (item) => NavigationDestination(
+                          icon: Icon(item.icon, size: 22, color: AppTheme.textMuted),
+                          selectedIcon: Icon(item.icon, size: 22, color: AppTheme.kietNavy),
+                          label: item.shortLabel ?? item.label.split(' ').first,
+                        ),
+                      )
+                      .toList(),
+                ),
+              ),
+            )
+          : null,
       body: Row(
         children: [
           if (isWide) SizedBox(width: 260, child: sidebar),
@@ -215,8 +262,9 @@ class ErpShell extends ConsumerWidget {
               children: [
                 _ErpHeaderBar(
                   showMenuButton: !isWide,
+                  isMobile: isMobile,
                   pageTitle: pageTitle,
-                  actions: headerActions,
+                  actions: (isMobile && mobileHeaderActions != null) ? mobileHeaderActions! : headerActions,
                 ),
                 Expanded(child: child),
               ],
@@ -238,11 +286,12 @@ class ErpShell extends ConsumerWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
           title: const Text('Change Account Password'),
           content: Form(
             key: formKey,
-            child: SizedBox(
-              width: 360,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -634,11 +683,13 @@ class _ErpSidebar extends StatelessWidget {
 
 class _ErpHeaderBar extends StatelessWidget {
   final bool showMenuButton;
+  final bool isMobile;
   final String pageTitle;
   final List<Widget> actions;
 
   const _ErpHeaderBar({
     required this.showMenuButton,
+    required this.isMobile,
     required this.pageTitle,
     required this.actions,
   });
@@ -646,38 +697,48 @@ class _ErpHeaderBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      constraints: const BoxConstraints(minHeight: 64),
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+      constraints: BoxConstraints(minHeight: isMobile ? 54 : 64),
+      padding: EdgeInsets.symmetric(
+        horizontal: isMobile ? 10 : 24,
+        vertical: isMobile ? 8 : 14,
+      ),
       decoration: const BoxDecoration(
         color: AppTheme.cardLight,
         border: Border(bottom: BorderSide(color: AppTheme.borderSilver)),
       ),
-      child: Row(
-        children: [
-          if (showMenuButton) ...[
-            Builder(
-              builder: (ctx) => IconButton(
-                icon: const Icon(Icons.menu_rounded),
-                tooltip: 'Open Menu',
-                onPressed: () => Scaffold.of(ctx).openDrawer(),
+      child: SafeArea(
+        bottom: false,
+        child: Row(
+          children: [
+            if (showMenuButton) ...[
+              Builder(
+                builder: (ctx) => IconButton(
+                  icon: Icon(Icons.menu_rounded, size: isMobile ? 22 : 24),
+                  constraints: isMobile ? const BoxConstraints.tightFor(width: 40, height: 40) : null,
+                  padding: isMobile ? EdgeInsets.zero : null,
+                  tooltip: 'Open Menu',
+                  onPressed: () => Scaffold.of(ctx).openDrawer(),
+                ),
+              ),
+              SizedBox(width: isMobile ? 6 : 8),
+            ],
+            Expanded(
+              child: Text(
+                pageTitle,
+                overflow: TextOverflow.ellipsis,
+                maxLines: 1,
+                style: TextStyle(
+                  color: AppTheme.textObsidian,
+                  fontSize: isMobile ? 16 : 20,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: isMobile ? -0.3 : -0.5,
+                ),
               ),
             ),
-            const SizedBox(width: 8),
+            if (actions.isNotEmpty) SizedBox(width: isMobile ? 4 : 8),
+            ...actions,
           ],
-          Expanded(
-            child: Text(
-              pageTitle,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: AppTheme.textObsidian,
-                fontSize: 20,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.5,
-              ),
-            ),
-          ),
-          ...actions,
-        ],
+        ),
       ),
     );
   }
@@ -706,12 +767,13 @@ class ErpKpiCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compact = isMobileViewport(context);
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(compact ? 13 : 16),
       child: Container(
-        padding: const EdgeInsets.all(18),
-        decoration: AppTheme.glassDecoration(radius: 16),
+        padding: EdgeInsets.all(compact ? 13 : 18),
+        decoration: AppTheme.glassDecoration(radius: compact ? 13 : 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -719,8 +781,8 @@ class ErpKpiCard extends StatelessWidget {
             Row(
               children: [
                 Container(
-                  width: 42,
-                  height: 42,
+                  width: compact ? 34 : 42,
+                  height: compact ? 34 : 42,
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       colors: [
@@ -730,52 +792,55 @@ class ErpKpiCard extends StatelessWidget {
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(compact ? 9 : 12),
                   ),
-                  child: Icon(icon, color: accentColor, size: 21),
+                  child: Icon(icon, color: accentColor, size: compact ? 18 : 21),
                 ),
                 const Spacer(),
                 if (tag != null && tag!.isNotEmpty)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-                    decoration: BoxDecoration(
-                      color: accentColor.withValues(alpha: 0.09),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      tag!,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        color: accentColor,
+                  Flexible(
+                    child: Container(
+                      padding: EdgeInsets.symmetric(horizontal: compact ? 6.5 : 8, vertical: compact ? 2.5 : 3.5),
+                      decoration: BoxDecoration(
+                        color: accentColor.withValues(alpha: 0.09),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        tag!,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: compact ? 9.5 : 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: accentColor,
+                        ),
                       ),
                     ),
                   ),
               ],
             ),
-            const SizedBox(height: 16),
+            SizedBox(height: compact ? 10 : 16),
             Text(
               label,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 12.5,
+              style: TextStyle(
+                fontSize: compact ? 11.5 : 12.5,
                 color: AppTheme.textMuted,
                 fontWeight: FontWeight.w600,
               ),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 3),
             Text(
               value,
-              style: const TextStyle(
-                fontSize: 28,
+              style: TextStyle(
+                fontSize: compact ? 21 : 28,
                 fontWeight: FontWeight.w800,
                 color: AppTheme.textObsidian,
-                letterSpacing: -0.8,
-                fontFeatures: [FontFeature.tabularFigures()],
+                letterSpacing: compact ? -0.5 : -0.8,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
             if (helper != null) ...[
-              const SizedBox(height: 10),
+              SizedBox(height: compact ? 6 : 10),
               Row(
                 children: [
                   Expanded(
@@ -783,14 +848,14 @@ class ErpKpiCard extends StatelessWidget {
                       helper!,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: compact ? 11 : 12,
                         color: onTap != null ? accentColor : AppTheme.textMuted,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
                   if (onTap != null)
-                    Icon(Icons.arrow_forward_rounded, size: 14, color: accentColor),
+                    Icon(Icons.arrow_forward_rounded, size: compact ? 13 : 14, color: accentColor),
                 ],
               ),
             ],
@@ -814,8 +879,9 @@ class ErpStatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compact = isMobileViewport(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 9, vertical: compact ? 3 : 3.5),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(20),
@@ -825,14 +891,21 @@ class ErpStatusPill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 6,
-            height: 6,
+            width: compact ? 5 : 6,
+            height: compact ? 5 : 6,
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
-          const SizedBox(width: 6),
-          Text(
-            text,
-            style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700),
+          SizedBox(width: compact ? 4.5 : 6),
+          Flexible(
+            child: Text(
+              text,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: color,
+                fontSize: compact ? 10 : 11,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
           ),
         ],
       ),
@@ -867,9 +940,10 @@ class ErpFilterToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compact = isMobileViewport(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: AppTheme.glassDecoration(radius: 14),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 14, vertical: compact ? 10 : 12),
+      decoration: AppTheme.glassDecoration(radius: compact ? 12 : 14),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final singleRow = constraints.maxWidth >= 980;
@@ -949,8 +1023,8 @@ class ErpFilterToolbar extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Wrap(
-                spacing: 10,
-                runSpacing: 10,
+                spacing: 8,
+                runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   if (searchField != null)
@@ -969,7 +1043,7 @@ class ErpFilterToolbar extends StatelessWidget {
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
-                  alignment: WrapAlignment.end,
+                  alignment: constraints.maxWidth < 460 ? WrapAlignment.start : WrapAlignment.end,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: actions,
                 ),
@@ -1077,11 +1151,17 @@ class ErpToolbarSelect<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bounded = maxWidth != null;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isMobile = screenWidth < 600;
+    final safeMaxWidth = maxWidth != null && isMobile
+        ? maxWidth!.clamp(120.0, (screenWidth - 48).clamp(140.0, 600.0))
+        : maxWidth;
+    final expanded = safeMaxWidth != null || isMobile;
     return Container(
       height: 40,
-      width: maxWidth,
-      padding: const EdgeInsets.symmetric(horizontal: 11),
+      width: safeMaxWidth,
+      constraints: isMobile ? BoxConstraints(maxWidth: (screenWidth - 48).clamp(140.0, 600.0)) : null,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
         color: AppTheme.surfaceFrosted,
         borderRadius: BorderRadius.circular(10),
@@ -1091,7 +1171,7 @@ class ErpToolbarSelect<T> extends StatelessWidget {
         child: DropdownButton<T>(
           value: value,
           isDense: true,
-          isExpanded: bounded,
+          isExpanded: expanded,
           borderRadius: BorderRadius.circular(10),
           dropdownColor: Colors.white,
           icon: const Padding(
@@ -1108,7 +1188,7 @@ class ErpToolbarSelect<T> extends StatelessWidget {
                 (o) => Align(
                   alignment: Alignment.centerLeft,
                   child: Row(
-                    mainAxisSize: bounded ? MainAxisSize.max : MainAxisSize.min,
+                    mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
                     children: [
                       Text(
                         '$prefix: ',
@@ -1118,7 +1198,7 @@ class ErpToolbarSelect<T> extends StatelessWidget {
                           color: AppTheme.textMuted,
                         ),
                       ),
-                      if (bounded)
+                      if (expanded)
                         Expanded(
                           child: Text(
                             o.label,
@@ -1181,6 +1261,7 @@ class ErpExcelSplitAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compact = isMobileViewport(context);
     return Container(
       height: 40,
       decoration: BoxDecoration(
@@ -1194,19 +1275,19 @@ class ErpExcelSplitAction extends StatelessWidget {
         children: [
           InkWell(
             onTap: onImport,
-            child: const SizedBox(
+            child: SizedBox(
               height: 40,
               child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 11),
+                padding: EdgeInsets.symmetric(horizontal: compact ? 9 : 11),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.upload_file_rounded, size: 15, color: AppTheme.kietOrange),
-                    SizedBox(width: 6),
+                    const Icon(Icons.upload_file_rounded, size: 15, color: AppTheme.kietOrange),
+                    SizedBox(width: compact ? 4 : 6),
                     Text(
-                      'Import .xlsx',
+                      compact ? 'Import' : 'Import .xlsx',
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: compact ? 12 : 12.5,
                         fontWeight: FontWeight.w600,
                         color: AppTheme.textObsidian,
                       ),
@@ -1221,19 +1302,19 @@ class ErpExcelSplitAction extends StatelessWidget {
             message: sampleTooltip,
             child: InkWell(
               onTap: onDownloadSample,
-              child: const SizedBox(
+              child: SizedBox(
                 height: 40,
                 child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 10),
+                  padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.download_rounded, size: 15, color: AppTheme.textMuted),
-                      SizedBox(width: 4),
+                      const Icon(Icons.download_rounded, size: 15, color: AppTheme.textMuted),
+                      const SizedBox(width: 4),
                       Text(
                         'Sample',
                         style: TextStyle(
-                          fontSize: 12,
+                          fontSize: compact ? 11.5 : 12,
                           fontWeight: FontWeight.w600,
                           color: AppTheme.textMuted,
                         ),

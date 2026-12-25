@@ -31,20 +31,21 @@ class StudentLocationCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compact = isMobileViewport(context);
     final hasCoords = latitude != null && longitude != null;
     final formattedTime = fetchedAt != null
         ? DateFormat('h:mm:ss a').format(fetchedAt!.toLocal())
         : null;
 
     return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: AppTheme.glassDecoration(radius: 16),
+      padding: EdgeInsets.all(compact ? 14 : 18),
+      decoration: AppTheme.glassDecoration(radius: compact ? 14 : 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Wrap(
             spacing: 12,
-            runSpacing: 12,
+            runSpacing: 10,
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
@@ -52,20 +53,20 @@ class StudentLocationCard extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(
-                    width: 38,
-                    height: 38,
+                    width: compact ? 34 : 38,
+                    height: compact ? 34 : 38,
                     decoration: BoxDecoration(
                       color: AppTheme.kietNavySoft,
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.my_location_rounded,
                       color: AppTheme.kietNavy,
-                      size: 20,
+                      size: compact ? 18 : 20,
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  const Flexible(
+                  const SizedBox(width: 10),
+                  Flexible(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -73,14 +74,16 @@ class StudentLocationCard extends StatelessWidget {
                           'Current Location & Geofence Check',
                           style: TextStyle(
                             fontWeight: FontWeight.w800,
-                            fontSize: 15,
+                            fontSize: compact ? 13.5 : 15,
                             color: AppTheme.textObsidian,
                           ),
                         ),
                         Text(
-                          'Fetch GPS coordinates to verify you are inside the classroom radius',
+                          compact
+                              ? 'Verify you are inside the classroom radius'
+                              : 'Fetch GPS coordinates to verify you are inside the classroom radius',
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: compact ? 11.5 : 12,
                             color: AppTheme.textMuted,
                           ),
                         ),
@@ -94,8 +97,10 @@ class StudentLocationCard extends StatelessWidget {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.kietNavy,
                   foregroundColor: Colors.white,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: compact ? 13 : 16,
+                    vertical: compact ? 10 : 11,
+                  ),
                 ),
                 icon: isFetching
                     ? const SizedBox(

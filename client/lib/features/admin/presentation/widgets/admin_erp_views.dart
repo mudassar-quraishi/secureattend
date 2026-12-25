@@ -39,18 +39,19 @@ class AdminOverviewView extends StatelessWidget {
     final pendingReviews = (stats?['pendingReviews'] as num?)?.toInt() ?? 0;
     final trend = (stats?['weeklyTrend'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
 
+    final compact = isMobileViewport(context);
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: erpContentPadding(context),
       children: [
         // Modern KPI Grid
         LayoutBuilder(
           builder: (context, constraints) {
             final cols = constraints.maxWidth >= 980
                 ? 4
-                : constraints.maxWidth >= 600
+                : constraints.maxWidth >= 340
                     ? 2
                     : 1;
-            const gap = 16.0;
+            final gap = compact ? 10.0 : 16.0;
             final cardWidth = (constraints.maxWidth - (cols - 1) * gap) / cols;
             return Wrap(
               spacing: gap,
@@ -182,33 +183,42 @@ class _PendingApprovalsSnapshotCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 14, 14),
-            child: Row(
+            padding: EdgeInsets.fromLTRB(isMobileViewport(context) ? 14 : 18, 14, 12, 12),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: AppTheme.kietOrange.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(Icons.verified_user_outlined, size: 18, color: AppTheme.kietOrange),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Registration Queue',
-                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: AppTheme.kietOrange.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(10),
                       ),
-                      Text(
-                        '${pendingUsers.length} awaiting review',
-                        style: const TextStyle(color: AppTheme.textMuted, fontSize: 11.5),
+                      child: const Icon(Icons.verified_user_outlined, size: 18, color: AppTheme.kietOrange),
+                    ),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Registration Queue',
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                          ),
+                          Text(
+                            '${pendingUsers.length} awaiting review',
+                            style: const TextStyle(color: AppTheme.textMuted, fontSize: 11.5),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
                 TextButton(
                   onPressed: onOpenQueue,
@@ -325,9 +335,10 @@ class _WeeklyTrendCard extends StatelessWidget {
       },
     );
 
+    final compact = isMobileViewport(context);
     return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: AppTheme.glassDecoration(radius: 16),
+      padding: EdgeInsets.all(compact ? 14 : 20),
+      decoration: AppTheme.glassDecoration(radius: compact ? 14 : 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -351,28 +362,29 @@ class _WeeklyTrendCard extends StatelessWidget {
                     child: const Icon(Icons.bar_chart_rounded, size: 19, color: AppTheme.kietNavy),
                   ),
                   const SizedBox(width: 10),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        '7-Day Verification Telemetry',
-                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
-                      ),
-                      Text(
-                        'Total weekly scans: $weeklyTotal',
-                        style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
-                      ),
-                    ],
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '7-Day Verification Telemetry',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                        ),
+                        Text(
+                          'Total weekly scans: $weeklyTotal',
+                          style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
                 children: [
                   _legendPill('Present', AppTheme.kietNavy),
-                  const SizedBox(width: 8),
                   _legendPill('Flagged', AppTheme.kietOrange),
-                  const SizedBox(width: 8),
                   _legendPill('Rejected', AppTheme.errorColor),
                 ],
               ),
@@ -413,14 +425,14 @@ class _WeeklyTrendCard extends StatelessWidget {
                               : (pt['date'] as String? ?? '');
                           return Expanded(
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              padding: EdgeInsets.symmetric(horizontal: compact ? 2.5 : 8),
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.end,
                                 children: [
                                   Text(
                                     '$total',
                                     style: TextStyle(
-                                      fontSize: 11,
+                                      fontSize: compact ? 10 : 11,
                                       fontWeight: FontWeight.w700,
                                       color: total > 0 ? AppTheme.textObsidian : AppTheme.textMuted,
                                     ),
@@ -430,7 +442,7 @@ class _WeeklyTrendCard extends StatelessWidget {
                                     child: Align(
                                       alignment: Alignment.bottomCenter,
                                       child: ConstrainedBox(
-                                        constraints: const BoxConstraints(maxWidth: 28),
+                                        constraints: BoxConstraints(maxWidth: compact ? 20 : 28),
                                         child: FractionallySizedBox(
                                           heightFactor: total == 0 ? 0.05 : (total / maxVal).clamp(0.1, 1.0),
                                           child: ClipRRect(
@@ -453,9 +465,12 @@ class _WeeklyTrendCard extends StatelessWidget {
                                     ),
                                   ),
                                   const SizedBox(height: 8),
-                                  Text(
-                                    label,
-                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textMuted),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      label,
+                                      style: TextStyle(fontSize: compact ? 9.5 : 11, fontWeight: FontWeight.w600, color: AppTheme.textMuted),
+                                    ),
                                   ),
                                 ],
                               ),
@@ -466,7 +481,8 @@ class _WeeklyTrendCard extends StatelessWidget {
                       if (weeklyTotal == 0)
                         Center(
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                            margin: const EdgeInsets.symmetric(horizontal: 10),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                             decoration: BoxDecoration(
                               color: AppTheme.cardLight.withValues(alpha: 0.92),
                               borderRadius: BorderRadius.circular(20),
@@ -477,9 +493,12 @@ class _WeeklyTrendCard extends StatelessWidget {
                               children: [
                                 Icon(Icons.timeline_rounded, size: 15, color: AppTheme.kietNavy),
                                 SizedBox(width: 6),
-                                Text(
-                                  'Attendance scan activity will stream here automatically',
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textMuted),
+                                Flexible(
+                                  child: Text(
+                                    'Attendance scan activity will stream here automatically',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.textMuted),
+                                  ),
                                 ),
                               ],
                             ),
@@ -530,27 +549,36 @@ class _RecentSessionsCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
-            child: Row(
+            padding: EdgeInsets.fromLTRB(isMobileViewport(context) ? 14 : 18, 14, 12, 12),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: AppTheme.kietNavy.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(Icons.sensors_rounded, size: 18, color: AppTheme.kietNavy),
-                ),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Recent Lecture Sessions', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
-                      Text('Live campus check-in streams & closed lectures', style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
-                    ],
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: AppTheme.kietNavy.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.sensors_rounded, size: 18, color: AppTheme.kietNavy),
+                    ),
+                    const SizedBox(width: 10),
+                    const Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Recent Lecture Sessions', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+                          Text('Live campus check-in streams & closed lectures', style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
                 TextButton(
                   onPressed: onViewAll,
@@ -582,43 +610,78 @@ class _RecentSessionsCard extends StatelessWidget {
                 dtStr = DateFormat('d MMM, h:mm a').format(DateTime.parse(dtStr).toLocal());
               } catch (_) {}
               return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                padding: EdgeInsets.symmetric(horizontal: isMobileViewport(context) ? 12 : 18, vertical: 12),
                 decoration: const BoxDecoration(
                   border: Border(bottom: BorderSide(color: AppTheme.borderSilver, width: 0.7)),
                 ),
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: AppTheme.kietNavySoft,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        '${s['courseCode'] ?? ''}',
-                        style: const TextStyle(color: AppTheme.kietNavy, fontWeight: FontWeight.w700, fontSize: 12),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    if (constraints.maxWidth < 460) {
+                      return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.kietNavySoft,
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: Text(
+                                  '${s['courseCode'] ?? ''}',
+                                  style: const TextStyle(color: AppTheme.kietNavy, fontWeight: FontWeight.w700, fontSize: 11),
+                                ),
+                              ),
+                              const Spacer(),
+                              ErpStatusPill(
+                                text: isActive ? 'LIVE' : 'CLOSED',
+                                color: isActive ? AppTheme.successColor : AppTheme.textMuted,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
                           Text('${s['courseName'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-                          Text(dtStr, style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+                          const SizedBox(height: 2),
+                          Text('$dtStr • ${s['attendanceCount'] ?? 0} scans', style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
                         ],
-                      ),
-                    ),
-                    Text(
-                      '${s['attendanceCount'] ?? 0} scans',
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: AppTheme.textObsidian),
-                    ),
-                    const SizedBox(width: 12),
-                    ErpStatusPill(
-                      text: isActive ? 'LIVE' : 'CLOSED',
-                      color: isActive ? AppTheme.successColor : AppTheme.textMuted,
-                    ),
-                  ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: AppTheme.kietNavySoft,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '${s['courseCode'] ?? ''}',
+                            style: const TextStyle(color: AppTheme.kietNavy, fontWeight: FontWeight.w700, fontSize: 12),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('${s['courseName'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                              Text(dtStr, style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+                            ],
+                          ),
+                        ),
+                        Text(
+                          '${s['attendanceCount'] ?? 0} scans',
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: AppTheme.textObsidian),
+                        ),
+                        const SizedBox(width: 12),
+                        ErpStatusPill(
+                          text: isActive ? 'LIVE' : 'CLOSED',
+                          color: isActive ? AppTheme.successColor : AppTheme.textMuted,
+                        ),
+                      ],
+                    );
+                  },
                 ),
               );
             }),
@@ -673,7 +736,7 @@ class AdminCoursesView extends StatelessWidget {
     }).toList();
 
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: erpContentPadding(context),
       children: [
         ErpFilterToolbar(
           searchField: ErpToolbarSearch(
@@ -715,17 +778,124 @@ class AdminCoursesView extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 16),
-        Container(
-          decoration: AppTheme.glassDecoration(radius: 16),
-          clipBehavior: Clip.antiAlias,
-          child: loading
-              ? const Padding(padding: EdgeInsets.all(48), child: Center(child: CircularProgressIndicator()))
-              : filtered.isEmpty
-                  ? const Padding(
-                      padding: EdgeInsets.all(44),
-                      child: Center(child: Text('No courses found for current filters.', style: TextStyle(color: AppTheme.textMuted))),
-                    )
-                  : ErpResponsiveDataTable(
+        if (loading)
+          Container(
+            decoration: AppTheme.glassDecoration(radius: 16),
+            padding: const EdgeInsets.all(48),
+            child: const Center(child: CircularProgressIndicator()),
+          )
+        else if (filtered.isEmpty)
+          Container(
+            decoration: AppTheme.glassDecoration(radius: 16),
+            padding: const EdgeInsets.all(36),
+            child: const Center(child: Text('No courses found for current filters.', style: TextStyle(color: AppTheme.textMuted))),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 680) {
+                return Column(
+                  children: filtered.map((c) {
+                    final active = c['isActive'] != false;
+                    final facName = c['facultyName'] as String?;
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(14),
+                      decoration: AppTheme.glassDecoration(radius: 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.kietNavySoft,
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: Text(
+                                  '${c['code'] ?? ''}',
+                                  style: const TextStyle(color: AppTheme.kietNavy, fontWeight: FontWeight.w800, fontSize: 11.5),
+                                ),
+                              ),
+                              const Spacer(),
+                              ErpStatusPill(
+                                text: active ? 'Active' : 'Inactive',
+                                color: active ? AppTheme.successColor : AppTheme.errorColor,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text('${c['name'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+                          const SizedBox(height: 2),
+                          Text(
+                            [
+                              '${c['branch'] ?? '—'}${c['section'] != null && '${c['section']}'.isNotEmpty ? ' • Sec ${c['section']}' : ''}',
+                              if (c['year'] != null) 'Yr ${c['year']}',
+                              if (c['semester'] != null) 'Sem ${c['semester']}',
+                              '${c['courseType'] ?? 'CORE'}',
+                            ].join(' • '),
+                            style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Faculty: ${(facName != null && facName.isNotEmpty) ? facName : 'Unassigned'}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: (facName != null && facName.isNotEmpty) ? AppTheme.textObsidian : AppTheme.kietOrange,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: () => onEnroll(c),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                  minimumSize: const Size(0, 34),
+                                ),
+                                icon: const Icon(Icons.group_add_outlined, size: 15),
+                                label: Text('${c['enrolledCount'] ?? 0} enrolled', style: const TextStyle(fontSize: 12)),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () => onMatrix(c),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                  minimumSize: const Size(0, 34),
+                                ),
+                                icon: const Icon(Icons.grid_on_rounded, size: 15, color: AppTheme.kietNavy),
+                                label: const Text('Matrix', style: TextStyle(fontSize: 12)),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.edit_outlined, size: 19, color: AppTheme.kietNavy),
+                                constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                                padding: EdgeInsets.zero,
+                                tooltip: 'Edit Course',
+                                onPressed: () => onEdit(c),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline, size: 19, color: AppTheme.errorColor),
+                                constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                                padding: EdgeInsets.zero,
+                                tooltip: 'Delete Course',
+                                onPressed: () => onDelete(c),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                );
+              }
+              return Container(
+                decoration: AppTheme.glassDecoration(radius: 16),
+                clipBehavior: Clip.antiAlias,
+                child: ErpResponsiveDataTable(
                       minWidth: 840,
                       columnSpacing: 18,
                       horizontalMargin: 20,
@@ -869,8 +1039,10 @@ class AdminCoursesView extends StatelessWidget {
                               ],
                             );
                           }).toList(),
-                    ),
-        ),
+                ),
+              );
+            },
+          ),
       ],
     );
   }
@@ -967,7 +1139,7 @@ class AdminDirectoryView extends StatelessWidget {
     final titleLabel = _isStudent ? 'Students' : 'Faculty';
 
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: erpContentPadding(context),
       children: [
         // Unified Single-Row ERP Filter & Action Toolbar
         ErpFilterToolbar(
@@ -1068,18 +1240,158 @@ class AdminDirectoryView extends StatelessWidget {
         ),
         const SizedBox(height: 16),
 
-        // Directory Table
-        Container(
-          decoration: AppTheme.glassDecoration(radius: 16),
-          clipBehavior: Clip.antiAlias,
-          child: loading
-              ? const Padding(padding: EdgeInsets.all(48), child: Center(child: CircularProgressIndicator()))
-              : filtered.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.all(44),
-                      child: Center(child: Text('No $titleLabel match the current filter.', style: const TextStyle(color: AppTheme.textMuted))),
-                    )
-                  : ErpResponsiveDataTable(
+        // Directory Table (Desktop) / Compact Cards (Mobile)
+        if (loading)
+          Container(
+            decoration: AppTheme.glassDecoration(radius: 16),
+            padding: const EdgeInsets.all(48),
+            child: const Center(child: CircularProgressIndicator()),
+          )
+        else if (filtered.isEmpty)
+          Container(
+            decoration: AppTheme.glassDecoration(radius: 16),
+            padding: const EdgeInsets.all(36),
+            child: Center(child: Text('No $titleLabel match the current filter.', style: const TextStyle(color: AppTheme.textMuted))),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 680) {
+                return Column(
+                  children: filtered.map((u) {
+                    final isSelf = u['id'] == currentUserId;
+                    final isActive = (u['status'] as String? ?? 'ACTIVE') == 'ACTIVE';
+                    final faceOk = u['faceEnrolled'] == true;
+                    final deviceOk = u['deviceRegistered'] == true;
+                    final fullName = u['fullName'] as String? ?? '';
+                    final assignedCount = _isStudent
+                        ? 0
+                        : courses.where((c) => c['facultyId'] == u['id']).length;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: (_isStudent && onInspectStudent != null)
+                          ? () => onInspectStudent!(u)
+                          : (!_isStudent
+                              ? () => UserRegistrationDetailDialog.show(
+                                    context,
+                                    user: u,
+                                    assignedCoursesCount: assignedCount,
+                                  )
+                              : null),
+                      child: Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(13),
+                        decoration: AppTheme.glassDecoration(radius: 14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                ErpUserAvatar(
+                                  userId: u['id'] as String?,
+                                  fullName: fullName,
+                                  photoVersion: parsePhotoVersion(u['profilePhotoVersion']),
+                                  radius: 18,
+                                  backgroundColor: (_isStudent ? AppTheme.kietNavy : AppTheme.successColor).withValues(alpha: 0.12),
+                                  foregroundColor: _isStudent ? AppTheme.kietNavy : AppTheme.successColor,
+                                  fontSize: 12.5,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(fullName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                                      Text(
+                                        '${u['email'] ?? ''}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.edit_outlined, size: 18, color: AppTheme.kietNavy),
+                                  constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                                  padding: EdgeInsets.zero,
+                                  onPressed: () => onEdit(u),
+                                ),
+                                PopupMenuButton<String>(
+                                  tooltip: 'More actions',
+                                  icon: const Icon(Icons.more_vert_rounded, size: 18, color: AppTheme.textMuted),
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  onSelected: (action) {
+                                    if (action == 'inspect' && onInspectStudent != null) onInspectStudent!(u);
+                                    if (action == 'view_details') {
+                                      UserRegistrationDetailDialog.show(context, user: u, assignedCoursesCount: assignedCount);
+                                    }
+                                    if (action == 'reset_pw') onResetPassword(u);
+                                    if (action == 'reset_dev') onResetDevice(u);
+                                    if (action == 'toggle') onToggleStatus(u);
+                                    if (action == 'delete') onDelete(u);
+                                  },
+                                  itemBuilder: (_) => [
+                                    if (_isStudent && onInspectStudent != null)
+                                      const PopupMenuItem(value: 'inspect', child: Text('View Devices & Courses', style: TextStyle(fontSize: 13))),
+                                    if (!_isStudent)
+                                      const PopupMenuItem(value: 'view_details', child: Text('View Details', style: TextStyle(fontSize: 13))),
+                                    if (_isStudent && deviceOk)
+                                      const PopupMenuItem(value: 'reset_dev', child: Text('Unbind Device', style: TextStyle(fontSize: 13))),
+                                    const PopupMenuItem(value: 'reset_pw', child: Text('Reset Password', style: TextStyle(fontSize: 13))),
+                                    if (!isSelf) ...[
+                                      PopupMenuItem(value: 'toggle', child: Text(isActive ? 'Deactivate' : 'Activate', style: const TextStyle(fontSize: 13))),
+                                      const PopupMenuItem(value: 'delete', child: Text('Delete Account', style: TextStyle(fontSize: 13, color: AppTheme.errorColor))),
+                                    ],
+                                  ],
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _isStudent
+                                  ? [
+                                      'Roll: ${u['rollNo'] ?? '—'}',
+                                      if (u['branch'] != null) '${u['branch']}',
+                                      if (u['year'] != null) 'Yr ${u['year']}',
+                                      if (u['semester'] != null) 'Sem ${u['semester']}',
+                                      if (u['section'] != null) 'Sec ${u['section']}',
+                                    ].join(' • ')
+                                  : [
+                                      'Emp ID: ${u['employeeId'] ?? '—'}',
+                                      '${u['branch'] ?? 'Unassigned'}',
+                                      '$assignedCount ${assignedCount == 1 ? 'course' : 'courses'}',
+                                    ].join(' • '),
+                              style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted, fontWeight: FontWeight.w500),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                if (_isStudent) ...[
+                                  ErpStatusPill(text: faceOk ? 'Face OK' : 'No Face', color: faceOk ? AppTheme.successColor : AppTheme.warningColor),
+                                  ErpStatusPill(text: deviceOk ? 'Bound' : 'Unbound', color: deviceOk ? AppTheme.successColor : AppTheme.textMuted),
+                                ],
+                                ErpStatusPill(
+                                  text: isActive ? 'ACTIVE' : 'DEACTIVATED',
+                                  color: isActive ? AppTheme.successColor : AppTheme.errorColor,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                );
+              }
+              return Container(
+                decoration: AppTheme.glassDecoration(radius: 16),
+                clipBehavior: Clip.antiAlias,
+                child: ErpResponsiveDataTable(
                       minWidth: _isStudent ? 820 : 720,
                       columnSpacing: _isStudent ? 10 : 12,
                       horizontalMargin: 12,
@@ -1310,8 +1622,10 @@ class AdminDirectoryView extends StatelessWidget {
                               ],
                             );
                           }).toList(),
-                    ),
-        ),
+                ),
+              );
+            },
+          ),
       ],
     );
   }
@@ -1348,7 +1662,7 @@ class AdminApprovalsView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: erpContentPadding(context),
       children: [
         Container(
           decoration: AppTheme.glassDecoration(radius: 16),
@@ -1356,14 +1670,16 @@ class AdminApprovalsView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                padding: EdgeInsets.symmetric(horizontal: isMobileViewport(context) ? 14 : 18, vertical: 14),
                 child: Row(
                   children: [
                     const Icon(Icons.pending_actions_rounded, color: AppTheme.kietOrange, size: 20),
                     const SizedBox(width: 10),
-                    Text(
-                      'Pending Self-Registrations (${pendingUsers.length})',
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    Expanded(
+                      child: Text(
+                        'Pending Self-Registrations (${pendingUsers.length})',
+                        style: TextStyle(fontSize: isMobileViewport(context) ? 14 : 15, fontWeight: FontWeight.w700),
+                      ),
                     ),
                   ],
                 ),
@@ -1449,16 +1765,25 @@ class AdminApprovalsView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                child: Row(
+                padding: EdgeInsets.symmetric(horizontal: isMobileViewport(context) ? 14 : 18, vertical: 14),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    const Icon(Icons.admin_panel_settings_outlined, color: AppTheme.kietNavy, size: 20),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'System Administrators (${adminUsers.length})',
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.admin_panel_settings_outlined, color: AppTheme.kietNavy, size: 20),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'System Administrators (${adminUsers.length})',
+                            style: TextStyle(fontSize: isMobileViewport(context) ? 14 : 15, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
                     ),
                     ElevatedButton.icon(
                       onPressed: onCreateAdmin,
@@ -1501,7 +1826,7 @@ class AdminSessionsView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: erpContentPadding(context),
       children: [
         Container(
           decoration: AppTheme.glassDecoration(radius: 16),
@@ -1510,7 +1835,7 @@ class AdminSessionsView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                padding: EdgeInsets.symmetric(horizontal: isMobileViewport(context) ? 14 : 18, vertical: 12),
                 child: Row(
                   children: [
                     const Icon(Icons.sensors_rounded, color: AppTheme.kietNavy, size: 20),
@@ -1518,7 +1843,7 @@ class AdminSessionsView extends StatelessWidget {
                     Expanded(
                       child: Text(
                         'Campus Lecture Sessions (${sessions.length})',
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                        style: TextStyle(fontSize: isMobileViewport(context) ? 14 : 15, fontWeight: FontWeight.w700),
                       ),
                     ),
                     IconButton(onPressed: onRefresh, icon: const Icon(Icons.refresh_rounded)),
@@ -1532,29 +1857,68 @@ class AdminSessionsView extends StatelessWidget {
                   child: Center(child: Text('No sessions recorded yet.', style: TextStyle(color: AppTheme.textMuted))),
                 )
               else
-                ErpResponsiveDataTable(
-                  minWidth: 680,
-                  dataRowMinHeight: 54,
-                  dataRowMaxHeight: 60,
-                  columns: const [
-                        DataColumn(label: Text('Course', style: TextStyle(fontWeight: FontWeight.w700))),
-                        DataColumn(label: Text('Started At', style: TextStyle(fontWeight: FontWeight.w700))),
-                        DataColumn(label: Text('Total Scans', style: TextStyle(fontWeight: FontWeight.w700))),
-                        DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.w700))),
-                      ],
-                      rows: sessions.map((s) {
-                        final isActive = s['status'] == 'ACTIVE';
-                        String dtStr = '${s['startedAt'] ?? ''}';
-                        try {
-                          dtStr = DateFormat('d MMM yyyy, h:mm a').format(DateTime.parse(dtStr).toLocal());
-                        } catch (_) {}
-                        return DataRow(cells: [
-                          DataCell(Text('${s['courseCode']} — ${s['courseName']}', style: const TextStyle(fontWeight: FontWeight.w600))),
-                          DataCell(Text(dtStr)),
-                          DataCell(Text('${s['attendanceCount'] ?? 0}')),
-                          DataCell(ErpStatusPill(text: '${s['status']}', color: isActive ? AppTheme.successColor : AppTheme.textMuted)),
-                        ]);
-                      }).toList(),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    if (constraints.maxWidth < 680) {
+                      return Column(
+                        children: sessions.map((s) {
+                          final isActive = s['status'] == 'ACTIVE';
+                          String dtStr = '${s['startedAt'] ?? ''}';
+                          try {
+                            dtStr = DateFormat('d MMM yyyy, h:mm a').format(DateTime.parse(dtStr).toLocal());
+                          } catch (_) {}
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            decoration: const BoxDecoration(
+                              border: Border(bottom: BorderSide(color: AppTheme.borderSilver, width: 0.7)),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text('${s['courseCode']} — ${s['courseName']}',
+                                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    ErpStatusPill(text: '${s['status']}', color: isActive ? AppTheme.successColor : AppTheme.textMuted),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text('$dtStr • ${s['attendanceCount'] ?? 0} scans',
+                                    style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                      );
+                    }
+                    return ErpResponsiveDataTable(
+                      minWidth: 680,
+                      dataRowMinHeight: 54,
+                      dataRowMaxHeight: 60,
+                      columns: const [
+                            DataColumn(label: Text('Course', style: TextStyle(fontWeight: FontWeight.w700))),
+                            DataColumn(label: Text('Started At', style: TextStyle(fontWeight: FontWeight.w700))),
+                            DataColumn(label: Text('Total Scans', style: TextStyle(fontWeight: FontWeight.w700))),
+                            DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.w700))),
+                          ],
+                          rows: sessions.map((s) {
+                            final isActive = s['status'] == 'ACTIVE';
+                            String dtStr = '${s['startedAt'] ?? ''}';
+                            try {
+                              dtStr = DateFormat('d MMM yyyy, h:mm a').format(DateTime.parse(dtStr).toLocal());
+                            } catch (_) {}
+                            return DataRow(cells: [
+                              DataCell(Text('${s['courseCode']} — ${s['courseName']}', style: const TextStyle(fontWeight: FontWeight.w600))),
+                              DataCell(Text(dtStr)),
+                              DataCell(Text('${s['attendanceCount'] ?? 0}')),
+                              DataCell(ErpStatusPill(text: '${s['status']}', color: isActive ? AppTheme.successColor : AppTheme.textMuted)),
+                            ]);
+                          }).toList(),
+                    );
+                  },
                 ),
             ],
           ),
@@ -1587,7 +1951,7 @@ class AdminShortagesView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: erpContentPadding(context),
       children: [
         ErpFilterToolbar(
           filters: [
@@ -1631,26 +1995,63 @@ class AdminShortagesView extends StatelessWidget {
                   minimumSize: const Size(0, 40),
                 ),
                 icon: const Icon(Icons.download_rounded, size: 16),
-                label: const Text('Export Shortages (.xlsx)'),
+                label: Text(isMobileViewport(context) ? 'Export (.xlsx)' : 'Export Shortages (.xlsx)'),
               ),
             ),
           ],
         ),
         const SizedBox(height: 16),
-        Container(
-          decoration: AppTheme.glassDecoration(radius: 16),
-          clipBehavior: Clip.antiAlias,
-          child: shortages.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.all(40),
-                  child: Center(
-                    child: Text(
-                      'No students below ${threshold.toInt()}% attendance.',
-                      style: const TextStyle(color: AppTheme.textMuted),
-                    ),
-                  ),
-                )
-              : ErpResponsiveDataTable(
+        if (shortages.isEmpty)
+          Container(
+            decoration: AppTheme.glassDecoration(radius: 16),
+            padding: const EdgeInsets.all(36),
+            child: Center(
+              child: Text(
+                'No students below ${threshold.toInt()}% attendance.',
+                style: const TextStyle(color: AppTheme.textMuted),
+              ),
+            ),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 680) {
+                return Column(
+                  children: shortages.map((item) {
+                    final pct = (item['attendancePercentage'] as num?)?.toDouble() ?? 0.0;
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(13),
+                      decoration: AppTheme.glassDecoration(radius: 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text('${item['studentName'] ?? ''}',
+                                    maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                              ),
+                              const SizedBox(width: 8),
+                              ErpStatusPill(text: '${pct.toStringAsFixed(1)}%', color: AppTheme.errorColor),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text('${item['rollNo'] ?? '—'} • ${item['branch'] ?? '—'} • ${item['courseCode']}',
+                              style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+                          const SizedBox(height: 4),
+                          Text('Attended: ${item['attendedCount']} / ${item['totalSessions']} sessions',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                );
+              }
+              return Container(
+                decoration: AppTheme.glassDecoration(radius: 16),
+                clipBehavior: Clip.antiAlias,
+                child: ErpResponsiveDataTable(
                   minWidth: 760,
                   columnSpacing: 18,
                   horizontalMargin: 20,
@@ -1690,7 +2091,9 @@ class AdminShortagesView extends StatelessWidget {
                         ]);
                       }).toList(),
                 ),
-        ),
+              );
+            },
+          ),
       ],
     );
   }
@@ -1857,13 +2260,14 @@ class UserRegistrationDetailDialog extends StatelessWidget {
       ('Registered On', _formatDate(user['createdAt']), false),
     ];
 
-    final maxH = MediaQuery.sizeOf(context).height * 0.86;
+    final compact = isMobileViewport(context);
+    final maxH = MediaQuery.sizeOf(context).height * (compact ? 0.92 : 0.86);
 
     return Dialog(
       backgroundColor: AppTheme.cardLight,
       surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      insetPadding: EdgeInsets.symmetric(horizontal: compact ? 10 : 20, vertical: compact ? 14 : 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(compact ? 14 : 18)),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: 560, maxHeight: maxH),

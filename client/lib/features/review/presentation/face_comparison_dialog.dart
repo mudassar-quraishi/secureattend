@@ -119,17 +119,18 @@ class _FaceComparisonDialogState extends ConsumerState<FaceComparisonDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 600;
     return Dialog(
       backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      insetPadding: EdgeInsets.symmetric(horizontal: compact ? 10 : 16, vertical: compact ? 14 : 24),
       child: Container(
         constraints: const BoxConstraints(maxWidth: 880, maxHeight: 860),
         decoration: AppTheme.glassDecoration(
-          radius: 18,
+          radius: compact ? 14 : 18,
           backgroundColor: Colors.white,
           borderColor: AppTheme.borderSilver,
         ),
-        padding: const EdgeInsets.all(24),
+        padding: EdgeInsets.all(compact ? 14 : 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

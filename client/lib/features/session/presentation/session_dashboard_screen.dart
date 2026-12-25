@@ -309,13 +309,44 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
       orElse: () => navItems.first,
     );
 
+    final compact = isMobileViewport(context);
+
     return ErpShell(
       portalTitle: 'Faculty Portal',
       breadcrumb: 'KIET SecureAttend Faculty / ${currentMeta.label}',
-      pageTitle: currentMeta.label,
+      pageTitle: compact
+          ? switch (_selectedNav) {
+              'courses' => 'My Courses',
+              'devices' => 'Devices',
+              'review' => 'Review Queue',
+              _ => currentMeta.label,
+            }
+          : currentMeta.label,
       navItems: navItems,
       selectedNavId: _selectedNav,
       onNavSelected: (id) => setState(() => _selectedNav = id),
+      mobileHeaderActions: [
+        IconButton.filled(
+          onPressed: () =>
+              StartSessionDialog.show(context, onCreated: _loadAll),
+          style: IconButton.styleFrom(
+            backgroundColor: AppTheme.kietOrange,
+            foregroundColor: Colors.white,
+            minimumSize: const Size(36, 36),
+            padding: EdgeInsets.zero,
+          ),
+          icon: const Icon(Icons.add, size: 19),
+          tooltip: 'Start Session',
+        ),
+        const SizedBox(width: 2),
+        IconButton(
+          onPressed: _loadAll,
+          icon: const Icon(Icons.refresh_rounded, color: AppTheme.kietNavy, size: 21),
+          constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+          padding: EdgeInsets.zero,
+          tooltip: 'Refresh',
+        ),
+      ],
       headerActions: [
         ElevatedButton.icon(
           onPressed: () =>
@@ -378,10 +409,16 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
       default:
         final boundCount =
             _students.where((s) => s['deviceRegistered'] == true).length;
+        final compact = isMobileViewport(context);
         return Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
+              padding: EdgeInsets.fromLTRB(
+                compact ? 12 : 24,
+                compact ? 12 : 20,
+                compact ? 12 : 24,
+                compact ? 8 : 12,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -389,10 +426,10 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
                     builder: (context, constraints) {
                       final cols = constraints.maxWidth >= 980
                           ? 4
-                          : constraints.maxWidth >= 600
+                          : constraints.maxWidth >= 340
                               ? 2
                               : 1;
-                      const gap = 14.0;
+                      final gap = compact ? 10.0 : 14.0;
                       final w =
                           (constraints.maxWidth - (cols - 1) * gap) / cols;
                       return Wrap(
@@ -456,12 +493,13 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
                       );
                     },
                   ),
-                  const SizedBox(height: 16),
+                  SizedBox(height: compact ? 12 : 16),
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: Container(
-                      width: 340,
-                      padding: const EdgeInsets.all(4),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) => Container(
+                        width: constraints.maxWidth < 380 ? constraints.maxWidth : 340,
+                        padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
                         color: AppTheme.surfacePlatinum,
                         borderRadius: BorderRadius.circular(12),
@@ -497,6 +535,7 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
                         ],
                       ),
                     ),
+                    ),
                   ),
                 ],
               ),
@@ -518,24 +557,110 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
   }
 
   Widget _buildCoursesMatrixView() {
+    final compact = isMobileViewport(context);
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: erpContentPadding(context),
       children: [
-        Container(
-          decoration: AppTheme.glassDecoration(radius: 16),
-          clipBehavior: Clip.antiAlias,
-          child: _myCourses.isEmpty
-              ? const Padding(
-                  padding: EdgeInsets.all(44),
-                  child: Center(
-                    child: Text(
-                      'No courses are assigned to your faculty profile yet. Contact an admin to assign courses.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: AppTheme.textMuted),
-                    ),
-                  ),
-                )
-              : ErpResponsiveDataTable(
+        if (_myCourses.isEmpty)
+          Container(
+            decoration: AppTheme.glassDecoration(radius: 16),
+            padding: EdgeInsets.all(compact ? 24 : 44),
+            child: const Center(
+              child: Text(
+                'No courses are assigned to your faculty profile yet. Contact an admin to assign courses.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppTheme.textMuted),
+              ),
+            ),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 680) {
+                return Column(
+                  children: _myCourses.map((c) {
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(14),
+                      decoration: AppTheme.glassDecoration(radius: 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.kietNavySoft,
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: Text(
+                                  '${c['code'] ?? ''}',
+                                  style: const TextStyle(color: AppTheme.kietNavy, fontWeight: FontWeight.w800, fontSize: 11.5),
+                                ),
+                              ),
+                              const Spacer(),
+                              ErpStatusPill(
+                                text: '${c['enrolledCount'] ?? 0} students',
+                                color: AppTheme.kietNavy,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text('${c['name'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${c['branch'] ?? '—'}${c['semester'] != null ? ' • Sem ${c['semester']}' : ''} • ${c['courseType'] ?? 'CORE'}${c['credits'] != null ? ' • ${c['credits']} Cr' : ''}',
+                            style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                          ),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: () {
+                                  showDialog(
+                                    context: context,
+                                    builder: (_) => AttendanceMatrixDialog(
+                                      courseId: c['id'] as String,
+                                      courseCode: c['code'] as String? ?? '',
+                                      courseName: c['name'] as String? ?? '',
+                                    ),
+                                  );
+                                },
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                  side: const BorderSide(color: AppTheme.borderSilver),
+                                ),
+                                icon: const Icon(Icons.grid_on_rounded, size: 15, color: AppTheme.kietNavy),
+                                label: const Text('Register', style: TextStyle(fontSize: 12.5)),
+                              ),
+                              ElevatedButton.icon(
+                                onPressed: () => StartSessionDialog.show(
+                                  context,
+                                  initialCourseId: c['id'] as String?,
+                                  onCreated: _loadAll,
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppTheme.kietNavy,
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                ),
+                                icon: const Icon(Icons.play_arrow_rounded, size: 16),
+                                label: const Text('Start Lecture', style: TextStyle(fontSize: 12.5)),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                );
+              }
+              return Container(
+                decoration: AppTheme.glassDecoration(radius: 16),
+                clipBehavior: Clip.antiAlias,
+                child: ErpResponsiveDataTable(
                   minWidth: 800,
                   columns: const [
                     DataColumn(
@@ -668,35 +793,40 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
                     ]);
                   }).toList(),
                 ),
-        ),
+              );
+            },
+          ),
       ],
     );
   }
 
   Widget _buildInlineReviewView() {
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: erpContentPadding(context),
       children: [
-        Row(
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Expanded(
-              child: Text(
-                'Flagged Scans Pending Faculty Review (${_reviewQueue.length})',
-                style:
-                    const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-              ),
+            Text(
+              'Flagged Scans Pending Review (${_reviewQueue.length})',
+              style: TextStyle(
+                  fontSize: isMobileViewport(context) ? 14 : 15,
+                  fontWeight: FontWeight.w700),
             ),
             SizedBox(
-              height: 38,
+              height: 36,
               child: OutlinedButton.icon(
                 onPressed: () => context.go('/faculty/review'),
                 style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  minimumSize: const Size(0, 38),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  minimumSize: const Size(0, 36),
                 ),
-                icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                icon: const Icon(Icons.open_in_new_rounded, size: 15),
                 label: const Text('Full Review Screen',
-                    style: TextStyle(fontSize: 12.5)),
+                    style: TextStyle(fontSize: 12)),
               ),
             ),
           ],
@@ -851,10 +981,11 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
       );
     }
 
+    final compact = isMobileViewport(context);
     return RefreshIndicator(
       onRefresh: _loadSessions,
       child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+        padding: EdgeInsets.fromLTRB(compact ? 12 : 16, compact ? 10 : 16, compact ? 12 : 16, 88),
         itemCount: sessions.length,
         itemBuilder: (context, index) => _SessionCard(
           session: sessions[index],
@@ -946,46 +1077,50 @@ class _SessionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compact = isMobileViewport(context);
     final count = session['attendanceCount'] as int? ?? 0;
     final startedAt = _formatDate(session['startedAt'] as String?);
 
     return Container(
-      margin: const EdgeInsets.fromLTRB(8, 0, 8, 14),
+      margin: EdgeInsets.fromLTRB(compact ? 0 : 8, 0, compact ? 0 : 8, compact ? 12 : 14),
       decoration: AppTheme.glassDecoration(
-        radius: 16,
+        radius: compact ? 14 : 16,
         borderColor:
             isActive ? AppTheme.successColor.withValues(alpha: 0.45) : null,
         glow: isActive,
       ),
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.all(compact ? 14 : 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // Header row
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 ErpStatusPill(
                   text: isActive ? 'LIVE SESSION' : 'CLOSED',
                   color: isActive ? AppTheme.successColor : AppTheme.textMuted,
                 ),
-                const Spacer(),
                 Text(
                   startedAt,
                   style: const TextStyle(
-                      fontSize: 12,
+                      fontSize: 11.5,
                       fontWeight: FontWeight.w500,
                       color: AppTheme.textMuted),
                 ),
               ],
             ),
-            const SizedBox(height: 14),
+            SizedBox(height: compact ? 10 : 14),
 
             // Course Code & Name
             Text(
               session['courseCode'] as String? ?? '',
-              style: const TextStyle(
-                fontSize: 20,
+              style: TextStyle(
+                fontSize: compact ? 17 : 20,
                 fontWeight: FontWeight.w800,
                 color: AppTheme.textObsidian,
                 letterSpacing: -0.3,
@@ -994,12 +1129,12 @@ class _SessionCard extends StatelessWidget {
             const SizedBox(height: 3),
             Text(
               session['courseName'] as String? ?? '',
-              style: const TextStyle(
+              style: TextStyle(
                   color: AppTheme.textMuted,
-                  fontSize: 13.5,
+                  fontSize: compact ? 12.5 : 13.5,
                   fontWeight: FontWeight.w500),
             ),
-            const SizedBox(height: 16),
+            SizedBox(height: compact ? 12 : 16),
 
             // Stats row
             Wrap(

@@ -180,15 +180,16 @@ class _EditSessionSettingsDialogState
 
   @override
   Widget build(BuildContext context) {
-    final maxH = MediaQuery.sizeOf(context).height * 0.88;
+    final compact = MediaQuery.sizeOf(context).width < 600;
+    final maxH = MediaQuery.sizeOf(context).height * (compact ? 0.92 : 0.88);
     final activeRadius = _radiusController.text.trim();
     final activeRotation = _rotationController.text.trim();
 
     return Dialog(
       backgroundColor: AppTheme.cardLight,
       surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      insetPadding: EdgeInsets.symmetric(horizontal: compact ? 10 : 20, vertical: compact ? 14 : 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(compact ? 14 : 18)),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: 560, maxHeight: maxH),
@@ -372,17 +373,19 @@ class _EditSessionSettingsDialogState
                           ),
 
                           const SizedBox(height: 22),
-                          Row(
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              const Expanded(
-                                child: Text(
-                                  'GEOFENCING SETTINGS',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppTheme.kietNavy,
-                                    letterSpacing: 0.9,
-                                  ),
+                              const Text(
+                                'GEOFENCING SETTINGS',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.kietNavy,
+                                  letterSpacing: 0.9,
                                 ),
                               ),
                               TextButton.icon(
@@ -472,24 +475,25 @@ class _EditSessionSettingsDialogState
 
             // Footer
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+              padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 22, vertical: compact ? 12 : 14),
               decoration: const BoxDecoration(
                 color: AppTheme.surfaceFrosted,
                 border: Border(top: BorderSide(color: AppTheme.borderSilver)),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
                 children: [
                   OutlinedButton(
                     onPressed: _isSaving ? null : () => Navigator.pop(context),
                     child: const Text('Cancel'),
                   ),
-                  const SizedBox(width: 10),
                   ElevatedButton.icon(
                     onPressed: _isSaving ? null : _save,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppTheme.kietNavy,
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                      padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 20, vertical: 12),
                     ),
                     icon: _isSaving
                         ? const SizedBox(

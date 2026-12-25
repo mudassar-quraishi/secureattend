@@ -279,8 +279,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
         title: Text('Reset Password — ${user['fullName']}'),
         content: Form(
           key: formKey,
-          child: SizedBox(
-            width: 360,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
             child: TextFormField(
               controller: ctrl,
               obscureText: true,
@@ -763,10 +763,18 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
       orElse: () => navItems.first,
     );
 
+    final compact = isMobileViewport(context);
     return ErpShell(
       portalTitle: 'Admin Portal',
       breadcrumb: 'KIET SecureAttend / ${currentMeta.label}',
-      pageTitle: currentMeta.label,
+      pageTitle: compact
+          ? switch (_selectedNav) {
+              'approvals' => 'Approvals',
+              'sessions' => 'Sessions',
+              'shortages' => 'Shortages',
+              _ => currentMeta.label,
+            }
+          : currentMeta.label,
       navItems: navItems,
       selectedNavId: _selectedNav,
       onNavSelected: (id) => setState(() => _selectedNav = id),
@@ -1305,10 +1313,12 @@ class _CourseEnrollmentDialogState
           sBranch.contains(q);
     }).toList();
 
+    final compact = isMobileViewport(context);
     return AlertDialog(
-      titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-      contentPadding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      insetPadding: EdgeInsets.symmetric(horizontal: compact ? 10 : 24, vertical: compact ? 14 : 24),
+      titlePadding: EdgeInsets.fromLTRB(compact ? 14 : 20, compact ? 14 : 20, compact ? 14 : 20, 0),
+      contentPadding: EdgeInsets.fromLTRB(compact ? 14 : 20, 12, compact ? 14 : 20, 14),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(compact ? 16 : 20)),
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1363,7 +1373,10 @@ class _CourseEnrollmentDialogState
               child: ElevatedButton.icon(
                 onPressed: _showBulkEnrollBranchConfirmation,
                 icon: const Icon(Icons.group_add_outlined, size: 18),
-                label: Text('Enroll All Eligible ($branch • Yr $courseYear • Sem $courseSemester • Sec $courseSection)'),
+                label: Text(
+                  'Enroll All Eligible ($branch • Yr $courseYear • Sem $courseSemester • Sec $courseSection)',
+                  overflow: TextOverflow.ellipsis,
+                ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor:
                       AppTheme.primaryColor.withValues(alpha: 0.12),
@@ -1413,18 +1426,21 @@ class _CourseEnrollmentDialogState
           ),
         ],
       ),
-      content: SizedBox(
-        width: 540,
-        height: 420,
-        child: TabBarView(
-          controller: _dialogTabController,
-          children: [
-            // ── Tab 1: Enrolled Students ──────────────────────────────────
-            _buildEnrolledTab(),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 540, maxHeight: 420),
+        child: SizedBox(
+          width: double.maxFinite,
+          height: 380,
+          child: TabBarView(
+            controller: _dialogTabController,
+            children: [
+              // ── Tab 1: Enrolled Students ──────────────────────────────────
+              _buildEnrolledTab(),
 
-            // ── Tab 2: Enroll New Students ────────────────────────────────
-            _buildEnrollNewTab(filteredAvailableStudents, enrolledIds, branch, courseYear, courseSemester, courseSection),
-          ],
+              // ── Tab 2: Enroll New Students ────────────────────────────────
+              _buildEnrollNewTab(filteredAvailableStudents, enrolledIds, branch, courseYear, courseSemester, courseSection),
+            ],
+          ),
         ),
       ),
       actions: [

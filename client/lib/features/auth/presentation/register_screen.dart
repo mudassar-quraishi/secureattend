@@ -96,7 +96,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authStateProvider);
-    final isWide = MediaQuery.sizeOf(context).width >= 960;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isWide = screenWidth >= 960;
+    final isMobile = screenWidth < 600;
+    final compactTabs = screenWidth < 460;
     final isStudent = _selectedRole == 'STUDENT';
 
     return Scaffold(
@@ -167,17 +170,20 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
               child: SafeArea(
                 child: LayoutBuilder(
                   builder: (context, viewport) => SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isMobile ? 12 : 24,
+                      vertical: isMobile ? 14 : 24,
+                    ),
                     child: ConstrainedBox(
                       constraints: BoxConstraints(
-                        minHeight: (viewport.maxHeight - 48).clamp(0, double.infinity),
+                        minHeight: (viewport.maxHeight - (isMobile ? 28 : 48)).clamp(0, double.infinity),
                       ),
                       child: Center(
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 660),
                           child: Container(
-                            padding: const EdgeInsets.all(28),
-                            decoration: AppTheme.glassDecoration(radius: 18, glow: true),
+                            padding: EdgeInsets.all(isMobile ? 16 : 28),
+                            decoration: AppTheme.glassDecoration(radius: isMobile ? 15 : 18, glow: true),
                           child: Form(
                             key: _formKey,
                             child: LayoutBuilder(
@@ -193,48 +199,53 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                         if (!isWide) ...[
                                           IconButton(
                                             onPressed: () => context.go('/login'),
-                                            icon: const Icon(Icons.arrow_back_rounded, color: AppTheme.kietNavy),
+                                            icon: Icon(Icons.arrow_back_rounded, color: AppTheme.kietNavy, size: isMobile ? 20 : 24),
+                                            constraints: isMobile ? const BoxConstraints.tightFor(width: 36, height: 36) : null,
+                                            padding: isMobile ? EdgeInsets.zero : null,
                                             tooltip: 'Back to Sign In',
                                           ),
-                                          const SizedBox(width: 4),
+                                          SizedBox(width: isMobile ? 4 : 4),
                                         ],
                                         Container(
-                                          width: 42,
-                                          height: 42,
+                                          width: isMobile ? 36 : 42,
+                                          height: isMobile ? 36 : 42,
                                           decoration: BoxDecoration(
                                             color: AppTheme.kietNavy.withValues(alpha: 0.1),
-                                            borderRadius: BorderRadius.circular(11),
+                                            borderRadius: BorderRadius.circular(10),
                                           ),
                                           child: Icon(
                                             isStudent ? Icons.school_outlined : Icons.badge_outlined,
                                             color: AppTheme.kietNavy,
-                                            size: 22,
+                                            size: isMobile ? 19 : 22,
                                           ),
                                         ),
-                                        const SizedBox(width: 12),
-                                        const Expanded(
+                                        SizedBox(width: isMobile ? 10 : 12),
+                                        Expanded(
                                           child: Column(
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
                                               Text(
                                                 'Institutional Onboarding',
+                                                overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
-                                                  fontSize: 20,
+                                                  fontSize: isMobile ? 16.5 : 20,
                                                   fontWeight: FontWeight.w800,
                                                   color: AppTheme.textObsidian,
                                                   letterSpacing: -0.4,
                                                 ),
                                               ),
                                               Text(
-                                                'Create your KIET SecureAttend account (requires admin approval)',
-                                                style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+                                                isMobile
+                                                    ? 'Requires admin approval'
+                                                    : 'Create your KIET SecureAttend account (requires admin approval)',
+                                                style: TextStyle(fontSize: isMobile ? 11.5 : 12.5, color: AppTheme.textMuted),
                                               ),
                                             ],
                                           ),
                                         ),
                                       ],
                                     ),
-                                    const SizedBox(height: 20),
+                                    SizedBox(height: isMobile ? 16 : 20),
 
                                     // Segmented Role Pill Selector
                                     Container(
@@ -248,7 +259,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                         children: [
                                           Expanded(
                                             child: _RolePillTab(
-                                              label: 'Student Registration',
+                                              label: compactTabs ? 'Student' : 'Student Registration',
                                               icon: Icons.school_outlined,
                                               selected: _selectedRole == 'STUDENT',
                                               onTap: () => setState(() => _selectedRole = 'STUDENT'),
@@ -257,7 +268,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                           const SizedBox(width: 4),
                                           Expanded(
                                             child: _RolePillTab(
-                                              label: 'Faculty Registration',
+                                              label: compactTabs ? 'Faculty' : 'Faculty Registration',
                                               icon: Icons.badge_outlined,
                                               selected: _selectedRole == 'FACULTY',
                                               onTap: () => setState(() => _selectedRole = 'FACULTY'),
@@ -592,6 +603,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                       child: TextButton(
                                         onPressed: () => context.go('/login'),
                                         child: RichText(
+                                          textAlign: TextAlign.center,
                                           text: TextSpan(
                                             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                                                   fontSize: 13,

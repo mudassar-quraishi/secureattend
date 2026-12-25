@@ -249,7 +249,10 @@ class _AdminUserFormDialogState extends ConsumerState<AdminUserFormDialog> {
     return Dialog(
       backgroundColor: AppTheme.cardLight,
       surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: MediaQuery.sizeOf(context).width < 600 ? 10 : 20,
+        vertical: MediaQuery.sizeOf(context).width < 600 ? 14 : 24,
+      ),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
@@ -840,7 +843,10 @@ class _AdminCourseFormDialogState extends ConsumerState<AdminCourseFormDialog> {
     return Dialog(
       backgroundColor: AppTheme.cardLight,
       surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: MediaQuery.sizeOf(context).width < 600 ? 10 : 20,
+        vertical: MediaQuery.sizeOf(context).width < 600 ? 14 : 24,
+      ),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(

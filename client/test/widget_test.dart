@@ -9,6 +9,7 @@ import 'package:secureattend/core/widgets/profile_edit_dialog.dart';
 import 'package:secureattend/features/admin/presentation/admin_dashboard_screen.dart';
 import 'package:secureattend/features/admin/presentation/widgets/admin_erp_views.dart';
 import 'package:secureattend/features/admin/presentation/widgets/admin_form_dialogs.dart';
+import 'package:secureattend/features/auth/presentation/login_screen.dart';
 import 'package:secureattend/features/auth/presentation/register_screen.dart';
 import 'package:secureattend/features/scan/presentation/widgets/student_location_card.dart';
 import 'package:secureattend/features/session/presentation/widgets/edit_session_settings_dialog.dart';
@@ -868,5 +869,341 @@ void main() {
     await tester.tap(find.text('Save Settings'));
     await tester.pump();
     expect(find.text('Enter 5–60 seconds'), findsOneWidget);
+  });
+
+  testWidgets('Key pages and modals render cleanly without overflow across 320/375/390/414px mobile widths',
+      (WidgetTester tester) async {
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final sampleCourses = <Map<String, dynamic>>[
+      {
+        'id': 'c1',
+        'code': 'KCS-602',
+        'name': 'Machine Learning',
+        'branch': 'MCA',
+        'year': 2,
+        'semester': 3,
+        'section': 'C',
+        'facultyId': 'f1',
+        'facultyName': 'Saurabh Chaudhary',
+        'enrolledCount': 1,
+        'courseType': 'CORE',
+        'credits': 4,
+        'isActive': true,
+      },
+    ];
+    final sampleUsers = <Map<String, dynamic>>[
+      {
+        'id': 's1',
+        'role': 'STUDENT',
+        'status': 'ACTIVE',
+        'fullName': 'Rijul Jain',
+        'email': 'rbj@kiet.edu',
+        'username': 'rijul',
+        'rollNo': '202510116100179',
+        'fatherName': 'Father Name',
+        'branch': 'MCA',
+        'year': 2,
+        'semester': 3,
+        'section': 'C',
+        'faceEnrolled': true,
+        'deviceRegistered': true,
+        'activeDevice': {'deviceLabel': 'Pixel 8', 'platform': 'android', 'maskedFingerprint': 'ab12••••ef90'},
+        'assignedCourses': [
+          {'courseId': 'c1', 'courseCode': 'KCS-602', 'courseName': 'Machine Learning'},
+        ],
+      },
+      {
+        'id': 'f1',
+        'role': 'FACULTY',
+        'status': 'ACTIVE',
+        'fullName': 'Saurabh Chaudhary',
+        'email': 'sc@kiet.edu',
+        'branch': 'MCA',
+        'employeeId': 'EMP-4096',
+      },
+    ];
+    final sampleSessions = <Map<String, dynamic>>[
+      {
+        'id': 'sess-1',
+        'courseCode': 'KCS-602',
+        'courseName': 'Machine Learning',
+        'status': 'ACTIVE',
+        'startedAt': '2026-12-25T10:00:00Z',
+        'attendanceCount': 1,
+      },
+    ];
+    final sampleShortages = <Map<String, dynamic>>[
+      {
+        'rollNo': '202510116100179',
+        'studentName': 'Rijul Jain',
+        'studentEmail': 'rbj@kiet.edu',
+        'branch': 'MCA',
+        'courseCode': 'KCS-602',
+        'courseName': 'Machine Learning',
+        'attendedCount': 1,
+        'totalSessions': 4,
+        'attendancePercentage': 25.0,
+      },
+    ];
+    final sampleStats = <String, dynamic>{
+      'activeCourses': 1,
+      'totalStudents': 1,
+      'totalFaculty': 1,
+      'activeSessions': 1,
+      'pendingReviews': 0,
+      'weeklyTrend': [
+        {'date': '2026-12-19', 'present': 1, 'flagged': 0, 'rejected': 0},
+        {'date': '2026-12-20', 'present': 2, 'flagged': 1, 'rejected': 0},
+        {'date': '2026-12-21', 'present': 0, 'flagged': 0, 'rejected': 0},
+        {'date': '2026-12-22', 'present': 3, 'flagged': 0, 'rejected': 1},
+        {'date': '2026-12-23', 'present': 1, 'flagged': 0, 'rejected': 0},
+        {'date': '2026-12-24', 'present': 0, 'flagged': 0, 'rejected': 0},
+        {'date': '2026-12-25', 'present': 1, 'flagged': 0, 'rejected': 0},
+      ],
+    };
+
+    final searchCtrl = TextEditingController();
+    addTearDown(searchCtrl.dispose);
+
+    for (final width in [320.0, 375.0, 390.0, 414.0]) {
+      tester.view.physicalSize = Size(width, 812);
+      tester.view.devicePixelRatio = 1.0;
+
+      final cases = <(String name, Widget widget)>[
+        ('LoginScreen', const ProviderScope(child: MaterialApp(home: LoginScreen()))),
+        ('RegisterScreen', const ProviderScope(child: MaterialApp(home: RegisterScreen()))),
+        (
+          'StudentShellBottomNav',
+          ProviderScope(
+            child: MaterialApp(
+              home: ErpShell(
+                portalTitle: 'Student Portal',
+                pageTitle: 'Dashboard',
+                navItems: const [
+                  ErpNavItem(id: 'dashboard', label: 'Academic Dashboard', shortLabel: 'Dashboard', icon: Icons.dashboard_outlined),
+                  ErpNavItem(id: 'scan', label: 'Mark Attendance', shortLabel: 'Scan', icon: Icons.qr_code_scanner_rounded),
+                  ErpNavItem(id: 'setup', label: 'Biometric & Device ID', shortLabel: 'Setup', icon: Icons.verified_user_outlined),
+                ],
+                selectedNavId: 'dashboard',
+                onNavSelected: (_) {},
+                mobileHeaderActions: [
+                  IconButton(onPressed: () {}, icon: const Icon(Icons.qr_code_scanner_rounded)),
+                  IconButton(onPressed: () {}, icon: const Icon(Icons.refresh_rounded)),
+                ],
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(12),
+                  child: StudentLocationCard(
+                    latitude: 28.752,
+                    longitude: 77.4987,
+                    accuracyMeters: 10,
+                    fetchedAt: DateTime(2026, 12, 25, 19, 30),
+                    isFetching: false,
+                    errorMessage: null,
+                    activeSessions: const [
+                      {'sessionId': 'sess-1', 'courseCode': 'KCS-602', 'courseName': 'ML', 'geofenceRadiusMeters': 100},
+                    ],
+                    geofenceChecks: const {
+                      'sess-1': {'withinGeofence': true, 'distanceMeters': 15.2, 'radiusMeters': 100},
+                    },
+                    onFetchLocation: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        (
+          'AdminOverviewView',
+          MaterialApp(
+            home: Scaffold(
+              body: AdminOverviewView(
+                courses: sampleCourses,
+                users: sampleUsers,
+                pendingUsers: const [],
+                sessions: sampleSessions,
+                stats: sampleStats,
+                onNavigate: (_) {},
+                onApproveUser: (_) {},
+                onRejectUser: (_) {},
+              ),
+            ),
+          ),
+        ),
+        (
+          'AdminCoursesView',
+          MaterialApp(
+            home: Scaffold(
+              body: AdminCoursesView(
+                courses: sampleCourses,
+                loading: false,
+                search: '',
+                branchFilter: null,
+                branches: const ['MCA'],
+                onSearchChanged: (_) {},
+                onBranchChanged: (_) {},
+                onCreateCourse: () {},
+                onRefresh: () {},
+                onEnroll: (_) {},
+                onMatrix: (_) {},
+                onEdit: (_) {},
+                onDelete: (_) {},
+              ),
+            ),
+          ),
+        ),
+        (
+          'AdminDirectoryView-Student',
+          MaterialApp(
+            home: Scaffold(
+              body: AdminDirectoryView(
+                role: 'STUDENT',
+                users: sampleUsers,
+                courses: sampleCourses,
+                currentUserId: null,
+                loading: false,
+                searchController: searchCtrl,
+                searchQuery: '',
+                branchFilter: null,
+                yearFilter: null,
+                semesterFilter: null,
+                statusFilter: 'ALL',
+                branches: const ['MCA'],
+                onSearchChanged: (_) {},
+                onBranchChanged: (_) {},
+                onYearChanged: (_) {},
+                onSemesterChanged: (_) {},
+                onStatusChanged: (_) {},
+                onRefresh: () {},
+                onDownloadTemplate: () {},
+                onImportExcel: () {},
+                onCreateUser: () {},
+                onEdit: (_) {},
+                onResetPassword: (_) {},
+                onResetDevice: (_) {},
+                onToggleStatus: (_) {},
+                onDelete: (_) {},
+              ),
+            ),
+          ),
+        ),
+        (
+          'AdminApprovalsView',
+          MaterialApp(
+            home: Scaffold(
+              body: AdminApprovalsView(
+                pendingUsers: [sampleUsers.last],
+                pendingProfileChanges: const [],
+                adminUsers: const [
+                  {'id': 'a1', 'fullName': 'System Admin', 'email': 'admin@secureattend.com'},
+                ],
+                currentUserId: 'a1',
+                onApprove: (_) {},
+                onReject: (_) {},
+                onApproveProfileChange: (_) {},
+                onRejectProfileChange: (_) {},
+                onCreateAdmin: () {},
+                onEditAdmin: (_) {},
+                onResetPassword: (_) {},
+              ),
+            ),
+          ),
+        ),
+        (
+          'AdminSessionsView',
+          MaterialApp(
+            home: Scaffold(
+              body: AdminSessionsView(sessions: sampleSessions, onRefresh: () {}),
+            ),
+          ),
+        ),
+        (
+          'AdminShortagesView',
+          MaterialApp(
+            home: Scaffold(
+              body: AdminShortagesView(
+                shortages: sampleShortages,
+                threshold: 75.0,
+                branchFilter: null,
+                branches: const ['MCA'],
+                onThresholdChanged: (_) {},
+                onBranchChanged: (_) {},
+                onExportExcel: () {},
+              ),
+            ),
+          ),
+        ),
+        (
+          'FacultyStudentsView',
+          MaterialApp(
+            home: Scaffold(
+              body: FacultyStudentsView(
+                students: [sampleUsers.first],
+                courses: sampleCourses,
+                loading: false,
+                onRefresh: () {},
+                onInspectStudent: (_) {},
+                onRemoveDevice: (_) {},
+              ),
+            ),
+          ),
+        ),
+        (
+          'FacultyBoundDevicesView',
+          MaterialApp(
+            home: Scaffold(
+              body: FacultyBoundDevicesView(
+                students: [sampleUsers.first],
+                loading: false,
+                onRefresh: () {},
+                onInspectStudent: (_) {},
+                onRemoveDevice: (_) {},
+              ),
+            ),
+          ),
+        ),
+        (
+          'EditSessionSettingsDialog',
+          const ProviderScope(
+            child: MaterialApp(
+              home: Scaffold(
+                body: EditSessionSettingsDialog(
+                  sessionId: 'sess-1',
+                  courseLabel: 'KCS-602 — Machine Learning',
+                  initialLat: 28.752,
+                  initialLon: 77.4987,
+                  initialRadiusMeters: 80,
+                  initialRotationSeconds: 15,
+                ),
+              ),
+            ),
+          ),
+        ),
+        (
+          'UserRegistrationDetailDialog',
+          MaterialApp(
+            home: Scaffold(
+              body: UserRegistrationDetailDialog(
+                user: sampleUsers.first,
+              ),
+            ),
+          ),
+        ),
+      ];
+
+      final failures = <String>[];
+      for (final c in cases) {
+        await tester.pumpWidget(KeyedSubtree(key: ValueKey('${c.$1}_$width'), child: c.$2));
+        await tester.pumpAndSettle();
+        final err = tester.takeException();
+        if (err != null) {
+          failures.add('${c.$1} @ ${width}px: $err');
+        }
+      }
+      expect(failures, isEmpty, reason: failures.join('\n'));
+    }
   });
 }

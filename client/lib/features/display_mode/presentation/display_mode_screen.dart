@@ -451,6 +451,137 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
   }
 
   Widget _buildHeaderBar(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 640;
+    final liveChip = Container(
+      padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: (_isConnected ? AppTheme.successColor : Colors.orange).withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: (_isConnected ? AppTheme.successColor : Colors.orange).withValues(alpha: 0.3),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: _isConnected ? AppTheme.successColor : Colors.orange,
+            ),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            _isConnected ? 'Live' : 'Polling',
+            style: TextStyle(
+              color: _isConnected ? AppTheme.successColor : Colors.orange,
+              fontWeight: FontWeight.w600,
+              fontSize: compact ? 11 : 12,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final countChip = Container(
+      padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 14, vertical: compact ? 5 : 6),
+      decoration: BoxDecoration(
+        color: AppTheme.surfacePlatinum,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppTheme.borderSilver),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.people, color: AppTheme.textObsidian, size: 15),
+          const SizedBox(width: 5),
+          Text(
+            '$_attendanceCount present',
+            style: TextStyle(
+              color: AppTheme.textObsidian,
+              fontWeight: FontWeight.w600,
+              fontSize: compact ? 12 : 13,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (compact) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.arrow_back, color: AppTheme.textObsidian, size: 21),
+                  constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+                  padding: EdgeInsets.zero,
+                  tooltip: 'Back to Dashboard',
+                  onPressed: () => context.go('/faculty/sessions'),
+                ),
+                const SizedBox(width: 4),
+                liveChip,
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _sessionCourse ?? 'Loading Session...',
+                    style: const TextStyle(
+                      color: AppTheme.textObsidian,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                countChip,
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _openEditSettings,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.kietNavy,
+                        side: BorderSide(color: AppTheme.kietNavy.withValues(alpha: 0.3)),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        minimumSize: const Size(0, 34),
+                      ),
+                      icon: const Icon(Icons.tune_rounded, size: 15),
+                      label: const Text('Settings', style: TextStyle(fontSize: 12)),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: _closeSession,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.errorColor,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        minimumSize: const Size(0, 34),
+                      ),
+                      icon: const Icon(Icons.stop_circle_outlined, size: 15),
+                      label: const Text('End', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
@@ -464,38 +595,7 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
           const SizedBox(width: 8),
 
           // Connection status
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: (_isConnected ? AppTheme.successColor : Colors.orange).withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: (_isConnected ? AppTheme.successColor : Colors.orange).withValues(alpha: 0.3),
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: _isConnected ? AppTheme.successColor : Colors.orange,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  _isConnected ? 'Live' : 'Polling',
-                  style: TextStyle(
-                    color: _isConnected ? AppTheme.successColor : Colors.orange,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          liveChip,
           const SizedBox(width: 16),
 
           // Course name
@@ -512,29 +612,7 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
           ),
 
           // Attendance count pill
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            decoration: BoxDecoration(
-              color: AppTheme.surfacePlatinum,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: AppTheme.borderSilver),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.people, color: AppTheme.textObsidian, size: 16),
-                const SizedBox(width: 6),
-                Text(
-                  '$_attendanceCount present',
-                  style: const TextStyle(
-                    color: AppTheme.textObsidian,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          countChip,
           const SizedBox(width: 8),
 
           // Edit session settings button
@@ -570,116 +648,125 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
   }
 
   Widget _buildQrPanel() {
+    final compact = MediaQuery.sizeOf(context).width < 600;
     return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (_currentToken.isEmpty)
-              const Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(color: AppTheme.primaryColor),
-                  SizedBox(height: 16),
-                  Text(
-                    'Generating dynamic QR token...',
-                    style: TextStyle(color: AppTheme.textMuted, fontSize: 16),
-                  ),
-                ],
-              )
-            else
-              Column(
-                children: [
-                  // QR card with radiant subtle glow
-                  Container(
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: AppTheme.borderSilver),
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppTheme.primaryColor.withValues(alpha: 0.16),
-                          blurRadius: 40,
-                          spreadRadius: 4,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final qrSize = compact
+              ? (constraints.maxWidth - 88).clamp(160.0, 240.0)
+              : 280.0;
+          return SingleChildScrollView(
+            padding: EdgeInsets.all(compact ? 14 : 24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (_currentToken.isEmpty)
+                  const Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CircularProgressIndicator(color: AppTheme.primaryColor),
+                      SizedBox(height: 16),
+                      Text(
+                        'Generating dynamic QR token...',
+                        style: TextStyle(color: AppTheme.textMuted, fontSize: 15),
+                      ),
+                    ],
+                  )
+                else
+                  Column(
+                    children: [
+                      // QR card with radiant subtle glow
+                      Container(
+                        padding: EdgeInsets.all(compact ? 14 : 24),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(compact ? 18 : 24),
+                          border: Border.all(color: AppTheme.borderSilver),
+                          boxShadow: [
+                            BoxShadow(
+                              color: AppTheme.primaryColor.withValues(alpha: 0.16),
+                              blurRadius: compact ? 24 : 40,
+                              spreadRadius: compact ? 2 : 4,
+                            ),
+                            BoxShadow(
+                              color: const Color(0xFF191919).withValues(alpha: 0.05),
+                              offset: const Offset(0, 6),
+                              blurRadius: 20,
+                            ),
+                          ],
                         ),
-                        BoxShadow(
-                          color: const Color(0xFF191919).withValues(alpha: 0.05),
-                          offset: const Offset(0, 6),
-                          blurRadius: 20,
+                        child: QrImageView(
+                          data: _currentToken,
+                          size: qrSize,
+                          version: QrVersions.auto,
+                          eyeStyle: const QrEyeStyle(
+                            eyeShape: QrEyeShape.square,
+                            color: AppTheme.textObsidian,
+                          ),
+                          dataModuleStyle: const QrDataModuleStyle(
+                            dataModuleShape: QrDataModuleShape.square,
+                            color: AppTheme.textObsidian,
+                          ),
                         ),
-                      ],
-                    ),
-                    child: QrImageView(
-                      data: _currentToken,
-                      size: 280,
-                      version: QrVersions.auto,
-                      eyeStyle: const QrEyeStyle(
-                        eyeShape: QrEyeShape.square,
-                        color: AppTheme.textObsidian,
                       ),
-                      dataModuleStyle: const QrDataModuleStyle(
-                        dataModuleShape: QrDataModuleShape.square,
-                        color: AppTheme.textObsidian,
-                      ),
-                    ),
-                  ),
-                  if (_currentQrId.isNotEmpty) ...[
-                    const SizedBox(height: 20),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                      decoration: BoxDecoration(
-                        color: AppTheme.kietNavySoft,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: AppTheme.kietNavy.withValues(alpha: 0.2)),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                      if (_currentQrId.isNotEmpty) ...[
+                        SizedBox(height: compact ? 14 : 20),
+                        Container(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: compact ? 14 : 20,
+                            vertical: compact ? 9 : 12,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.kietNavySoft,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: AppTheme.kietNavy.withValues(alpha: 0.2)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Text(
-                                'QR ID',
-                                style: TextStyle(
-                                  color: AppTheme.textMuted,
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 1.1,
-                                ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'QR ID',
+                                    style: TextStyle(
+                                      color: AppTheme.textMuted,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 1.1,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  SelectableText(
+                                    _currentQrId,
+                                    style: TextStyle(
+                                      fontFamily: 'monospace',
+                                      color: AppTheme.kietNavy,
+                                      fontSize: compact ? 19 : 24,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: compact ? 2.2 : 3.0,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(height: 2),
-                              SelectableText(
-                                _currentQrId,
-                                style: const TextStyle(
-                                  fontFamily: 'monospace',
-                                  color: AppTheme.kietNavy,
-                                  fontSize: 24,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 3.0,
-                                ),
+                              const SizedBox(width: 12),
+                              IconButton(
+                                tooltip: 'Copy QR ID',
+                                icon: const Icon(Icons.copy_rounded, color: AppTheme.kietNavy, size: 20),
+                                onPressed: () {
+                                  Clipboard.setData(ClipboardData(text: _currentQrId));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Copied QR ID: $_currentQrId'),
+                                      duration: const Duration(seconds: 2),
+                                    ),
+                                  );
+                                },
                               ),
                             ],
                           ),
-                          const SizedBox(width: 14),
-                          IconButton(
-                            tooltip: 'Copy QR ID',
-                            icon: const Icon(Icons.copy_rounded, color: AppTheme.kietNavy, size: 20),
-                            onPressed: () {
-                              Clipboard.setData(ClipboardData(text: _currentQrId));
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Copied QR ID: $_currentQrId'),
-                                  duration: const Duration(seconds: 2),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                        ),
+                      ],
                   const SizedBox(height: 18),
 
                   // Countdown ring & sequence
@@ -764,8 +851,10 @@ class _DisplayModeScreenState extends ConsumerState<DisplayModeScreen>
                   ),
                 ],
               ),
-          ],
-        ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }

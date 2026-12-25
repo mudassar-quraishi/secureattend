@@ -50,7 +50,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authStateProvider);
-    final isWide = MediaQuery.sizeOf(context).width >= 900;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isWide = screenWidth >= 900;
+    final isMobile = screenWidth < 600;
 
     return Scaffold(
       backgroundColor: AppTheme.canvasWhite,
@@ -73,24 +75,58 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               child: SafeArea(
                 child: Center(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 24, vertical: 32),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isMobile ? 14 : 24,
+                      vertical: isMobile ? 16 : 32,
+                    ),
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 420),
                       child: Container(
-                        padding: const EdgeInsets.all(32),
+                        padding: EdgeInsets.all(isMobile ? 20 : 32),
                         decoration:
-                            AppTheme.glassDecoration(radius: 18, glow: true),
+                            AppTheme.glassDecoration(radius: isMobile ? 16 : 18, glow: true),
                         child: Form(
                           key: _formKey,
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              const Row(
+                              if (!isWide) ...[
+                                Container(
+                                  margin: const EdgeInsets.only(bottom: 16),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.kietNavySoft,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: AppTheme.kietNavy.withValues(alpha: 0.14),
+                                    ),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.verified_user_outlined, size: 13, color: AppTheme.kietNavy),
+                                      SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          'KIET UNIVERSITY • ATTENDANCE PORTAL',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: 0.5,
+                                            color: AppTheme.kietNavy,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              Row(
                                 children: [
-                                  SecureAttendLogo(size: 50),
-                                  SizedBox(width: 12),
+                                  SecureAttendLogo(size: isMobile ? 42 : 50),
+                                  SizedBox(width: isMobile ? 10 : 12),
                                   Expanded(
                                     child: Column(
                                       crossAxisAlignment:
@@ -99,7 +135,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                         Text(
                                           'SecureAttend',
                                           style: TextStyle(
-                                            fontSize: 20,
+                                            fontSize: isMobile ? 18 : 20,
                                             fontWeight: FontWeight.w800,
                                             color: AppTheme.textObsidian,
                                           ),
@@ -107,7 +143,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                         Text(
                                           'Sign in to your institutional portal',
                                           style: TextStyle(
-                                              fontSize: 12.5,
+                                              fontSize: isMobile ? 11.5 : 12.5,
                                               color: AppTheme.textMuted),
                                         ),
                                       ],
@@ -115,7 +151,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 24),
+                              SizedBox(height: isMobile ? 18 : 24),
                               if (authState.error != null) ...[
                                 Container(
                                   padding: const EdgeInsets.all(12),
