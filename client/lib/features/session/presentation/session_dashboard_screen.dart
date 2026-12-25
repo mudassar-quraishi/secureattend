@@ -1388,34 +1388,9 @@ class _AttendanceRosterModalState
               destination: '/topic/session/$sessionId/attendance',
               callback: (frame) {
                 if (!mounted || frame.body == null) return;
-                try {
-                  // Parse minimal JSON: {scanId, studentName, finalStatus, submittedAt}
-                  final body = frame.body!;
-                  final nameMatch =
-                      RegExp(r'"studentName"\s*:\s*"([^"]+)"').firstMatch(body);
-                  final statusMatch =
-                      RegExp(r'"finalStatus"\s*:\s*"([^"]+)"').firstMatch(body);
-                  final timeMatch =
-                      RegExp(r'"submittedAt"\s*:\s*"([^"]+)"').firstMatch(body);
-                  final scanIdMatch =
-                      RegExp(r'"scanId"\s*:\s*"([^"]+)"').firstMatch(body);
-
-                  if (nameMatch != null && statusMatch != null) {
-                    final newEntry = {
-                      'scanId': scanIdMatch?.group(1) ?? '',
-                      'studentName': nameMatch.group(1)!,
-                      'studentEmail': '',
-                      'studentId': '',
-                      'finalStatus': statusMatch.group(1)!,
-                      'submittedAt': timeMatch?.group(1),
-                      'layerResults': <dynamic>[],
-                    };
-                    setState(() {
-                      // Prepend the new entry so newest is at top
-                      _attendees = [newEntry, ..._attendees];
-                    });
-                  }
-                } catch (_) {}
+                // Refetch from API so live rows include full email, studentId,
+                // and per-layer pass/fail telemetry (including rejection reasons).
+                _loadAttendance(silent: true);
               },
             );
           },
@@ -1443,8 +1418,10 @@ class _AttendanceRosterModalState
     });
   }
 
-  Future<void> _loadAttendance() async {
-    setState(() => _isLoading = true);
+  Future<void> _loadAttendance({bool silent = false}) async {
+    if (!silent) {
+      setState(() => _isLoading = true);
+    }
     try {
       final sessionId = widget.session['id'] as String;
       final data = await ref.read(apiClientProvider).getAttendance(sessionId);
@@ -1455,7 +1432,7 @@ class _AttendanceRosterModalState
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted && !silent) setState(() => _isLoading = false);
     }
   }
 
@@ -1761,6 +1738,8 @@ class _AttendanceRosterModalState
                             final status =
                                 item['finalStatus'] as String? ?? 'UNKNOWN';
                             final isFlagged = status.toUpperCase() == 'FLAGGED';
+                            final isRejected =
+                                status.toUpperCase() == 'REJECTED';
                             final time = item['submittedAt'] != null
                                 ? DateFormat('h:mm:ss a').format(
                                     DateTime.parse(item['submittedAt'])
@@ -1768,6 +1747,9 @@ class _AttendanceRosterModalState
                                 : '';
                             final layers = List<Map<String, dynamic>>.from(
                                 item['layerResults'] ?? []);
+                            final failedLayers = layers
+                                .where((l) => l['passed'] == false)
+                                .toList();
 
                             return Container(
                               decoration: BoxDecoration(
@@ -1777,8 +1759,11 @@ class _AttendanceRosterModalState
                                   color: isFlagged
                                       ? AppTheme.kietOrange
                                           .withValues(alpha: 0.5)
-                                      : AppTheme.borderSilver,
-                                  width: isFlagged ? 1.5 : 1,
+                                      : isRejected
+                                          ? AppTheme.errorColor
+                                              .withValues(alpha: 0.45)
+                                          : AppTheme.borderSilver,
+                                  width: (isFlagged || isRejected) ? 1.5 : 1,
                                 ),
                               ),
                               child: Theme(
@@ -1804,10 +1789,13 @@ class _AttendanceRosterModalState
                                         color: AppTheme.textObsidian),
                                   ),
                                   subtitle: Text(
-                                    '$email${time.isNotEmpty ? ' • $time' : ''}',
-                                    style: const TextStyle(
+                                    '$email${time.isNotEmpty ? ' • $time' : ''}${isRejected ? ' • Click to view rejection reason' : ''}',
+                                    style: TextStyle(
                                         fontSize: 12,
-                                        color: AppTheme.textMuted),
+                                        color: isRejected
+                                            ? AppTheme.errorColor
+                                                .withValues(alpha: 0.85)
+                                            : AppTheme.textMuted),
                                   ),
                                   trailing: ErpStatusPill(
                                     text: formatStatus(status),
@@ -1828,6 +1816,95 @@ class _AttendanceRosterModalState
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
                                         children: [
+                                          if (isRejected) ...[
+                                            Container(
+                                              width: double.infinity,
+                                              padding: const EdgeInsets.all(12),
+                                              margin: const EdgeInsets.only(
+                                                  bottom: 12),
+                                              decoration: BoxDecoration(
+                                                color: AppTheme.errorColor
+                                                    .withValues(alpha: 0.08),
+                                                borderRadius:
+                                                    BorderRadius.circular(9),
+                                                border: Border.all(
+                                                  color: AppTheme.errorColor
+                                                      .withValues(alpha: 0.35),
+                                                ),
+                                              ),
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  const Row(
+                                                    children: [
+                                                      Icon(
+                                                        Icons
+                                                            .error_outline_rounded,
+                                                        size: 16,
+                                                        color:
+                                                            AppTheme.errorColor,
+                                                      ),
+                                                      SizedBox(width: 6),
+                                                      Text(
+                                                        'Why Attendance Was Rejected',
+                                                        style: TextStyle(
+                                                          fontSize: 12.5,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          color: AppTheme
+                                                              .errorColor,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  const SizedBox(height: 6),
+                                                  if (failedLayers.isEmpty)
+                                                    const Text(
+                                                      'No rejection reason recorded for this attempt.',
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        color: AppTheme
+                                                            .textObsidian,
+                                                      ),
+                                                    )
+                                                  else
+                                                    ...failedLayers.map((l) {
+                                                      final layerName =
+                                                          l['layer']
+                                                                  ?.toString() ??
+                                                              '';
+                                                      final detail =
+                                                          l['detail']
+                                                                  ?.toString() ??
+                                                              '';
+                                                      final formatted =
+                                                          formatLayerDetail(
+                                                              layerName,
+                                                              detail,
+                                                              l['score']
+                                                                  as num?);
+                                                      return Padding(
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .only(top: 3),
+                                                        child: Text(
+                                                          '• ${formatLayerName(layerName)}: ${formatted.isNotEmpty ? formatted : 'Verification check failed'}',
+                                                          style:
+                                                              const TextStyle(
+                                                            fontSize: 12,
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                            color: AppTheme
+                                                                .textObsidian,
+                                                          ),
+                                                        ),
+                                                      );
+                                                    }),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
                                           const Text(
                                             'Verification Layer Breakdown:',
                                             style: TextStyle(
@@ -1857,16 +1934,24 @@ class _AttendanceRosterModalState
                                                     const EdgeInsets.symmetric(
                                                         vertical: 3),
                                                 child: Row(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
                                                   children: [
-                                                    Icon(
-                                                      passed
-                                                          ? Icons.check_circle
-                                                          : Icons.cancel,
-                                                      size: 14,
-                                                      color: passed
-                                                          ? AppTheme
-                                                              .successColor
-                                                          : AppTheme.errorColor,
+                                                    Padding(
+                                                      padding:
+                                                          const EdgeInsets.only(
+                                                              top: 2),
+                                                      child: Icon(
+                                                        passed
+                                                            ? Icons.check_circle
+                                                            : Icons.cancel,
+                                                        size: 14,
+                                                        color: passed
+                                                            ? AppTheme
+                                                                .successColor
+                                                            : AppTheme
+                                                                .errorColor,
+                                                      ),
                                                     ),
                                                     const SizedBox(width: 8),
                                                     Text(
@@ -1887,83 +1972,92 @@ class _AttendanceRosterModalState
                                                             layerName,
                                                             detail,
                                                             l['score'] as num?),
-                                                        style: const TextStyle(
-                                                            fontSize: 11.5,
-                                                            color: AppTheme
-                                                                .textMuted),
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                          fontSize: 11.5,
+                                                          color: passed
+                                                              ? AppTheme
+                                                                  .textMuted
+                                                              : AppTheme
+                                                                  .errorColor,
+                                                        ),
                                                       ),
                                                     ),
                                                   ],
                                                 ),
                                               );
                                             }),
-                                          const SizedBox(height: 12),
-                                          Align(
-                                            alignment: Alignment.centerRight,
-                                            child: SizedBox(
-                                              height: 38,
-                                              child: ElevatedButton.icon(
-                                                icon: const Icon(
-                                                    Icons
-                                                        .face_retouching_natural_rounded,
-                                                    size: 16),
-                                                label: const Text(
-                                                    'Compare Face Images & Review'),
-                                                style: ElevatedButton.styleFrom(
-                                                  backgroundColor: isFlagged
-                                                      ? AppTheme.kietOrange
-                                                      : AppTheme.kietNavy,
-                                                  foregroundColor: Colors.white,
-                                                  elevation: 0,
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                      horizontal: 14),
-                                                  minimumSize:
-                                                      const Size(0, 38),
-                                                  textStyle: const TextStyle(
-                                                      fontSize: 12.5,
-                                                      fontWeight:
-                                                          FontWeight.w600),
-                                                  shape: RoundedRectangleBorder(
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                              10)),
+                                          if (!isRejected) ...[
+                                            const SizedBox(height: 12),
+                                            Align(
+                                              alignment: Alignment.centerRight,
+                                              child: SizedBox(
+                                                height: 38,
+                                                child: ElevatedButton.icon(
+                                                  icon: const Icon(
+                                                      Icons
+                                                          .face_retouching_natural_rounded,
+                                                      size: 16),
+                                                  label: const Text(
+                                                      'Compare Face Images & Review'),
+                                                  style:
+                                                      ElevatedButton.styleFrom(
+                                                    backgroundColor: isFlagged
+                                                        ? AppTheme.kietOrange
+                                                        : AppTheme.kietNavy,
+                                                    foregroundColor:
+                                                        Colors.white,
+                                                    elevation: 0,
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                        horizontal: 14),
+                                                    minimumSize:
+                                                        const Size(0, 38),
+                                                    textStyle: const TextStyle(
+                                                        fontSize: 12.5,
+                                                        fontWeight:
+                                                            FontWeight.w600),
+                                                    shape:
+                                                        RoundedRectangleBorder(
+                                                            borderRadius:
+                                                                BorderRadius
+                                                                    .circular(
+                                                                        10)),
+                                                  ),
+                                                  onPressed: () {
+                                                    final rawReason =
+                                                        item['flaggedReason']
+                                                            ?.toString();
+                                                    FaceComparisonDialog.show(
+                                                      context,
+                                                      scanId: item['scanId']
+                                                              ?.toString() ??
+                                                          '',
+                                                      studentId:
+                                                          item['studentId']
+                                                                  ?.toString() ??
+                                                              '',
+                                                      studentName: name,
+                                                      studentEmail: email,
+                                                      courseCode: null,
+                                                      flaggedReason: rawReason !=
+                                                              null
+                                                          ? formatFlaggedReason(
+                                                              rawReason)
+                                                          : (status == 'FLAGGED'
+                                                              ? 'Flagged for verification'
+                                                              : null),
+                                                      submittedAt:
+                                                          item['submittedAt']
+                                                              ?.toString(),
+                                                      layerResults: layers,
+                                                      onReview: (_) =>
+                                                          _loadAttendance(),
+                                                    );
+                                                  },
                                                 ),
-                                                onPressed: () {
-                                                  final rawReason =
-                                                      item['flaggedReason']
-                                                          ?.toString();
-                                                  FaceComparisonDialog.show(
-                                                    context,
-                                                    scanId: item['scanId']
-                                                            ?.toString() ??
-                                                        '',
-                                                    studentId: item['studentId']
-                                                            ?.toString() ??
-                                                        '',
-                                                    studentName: name,
-                                                    studentEmail: email,
-                                                    courseCode: null,
-                                                    flaggedReason: rawReason !=
-                                                            null
-                                                        ? formatFlaggedReason(
-                                                            rawReason)
-                                                        : (status == 'FLAGGED'
-                                                            ? 'Flagged for verification'
-                                                            : null),
-                                                    submittedAt:
-                                                        item['submittedAt']
-                                                            ?.toString(),
-                                                    layerResults: layers,
-                                                    onReview: (_) =>
-                                                        _loadAttendance(),
-                                                  );
-                                                },
                                               ),
                                             ),
-                                          ),
+                                          ],
                                         ],
                                       ),
                                     ),
