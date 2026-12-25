@@ -1407,6 +1407,8 @@ class ProductionReadinessIntegrationTest {
                 status { isOk() }
                 jsonPath("$.withinGeofence") { value(true) }
                 jsonPath("$.radiusMeters") { value(200) }
+                jsonPath("$.distanceMeters") { doesNotExist() }
+                jsonPath("$.message") { value("Within classroom geofence") }
             }
 
             // Owner faculty shrinks geofence radius to 50m and changes QR rotation to 25s

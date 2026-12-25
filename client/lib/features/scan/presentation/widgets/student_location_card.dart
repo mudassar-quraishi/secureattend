@@ -198,8 +198,6 @@ class StudentLocationCard extends StatelessWidget {
                 final courseLabel =
                     '${live['courseCode'] ?? ''} — ${live['courseName'] ?? ''}';
                 final check = geofenceChecks[sessionId];
-                final radius =
-                    (live['geofenceRadiusMeters'] as num?)?.toInt();
 
                 if (check == null) {
                   return Container(
@@ -223,7 +221,7 @@ class StudentLocationCard extends StatelessWidget {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            '$courseLabel • Checking geofence${radius != null ? ' (limit: ${radius}m)' : ''}...',
+                            '$courseLabel • Checking classroom geofence...',
                             style: const TextStyle(
                               fontSize: 12.5,
                               color: AppTheme.textMuted,
@@ -262,10 +260,6 @@ class StudentLocationCard extends StatelessWidget {
                 }
 
                 final within = check['withinGeofence'] == true;
-                final distance =
-                    (check['distanceMeters'] as num?)?.toDouble() ?? 0.0;
-                final limit =
-                    (check['radiusMeters'] as num?)?.toInt() ?? radius ?? 0;
                 final color =
                     within ? AppTheme.successColor : AppTheme.errorColor;
 
@@ -299,7 +293,7 @@ class StudentLocationCard extends StatelessWidget {
                           const SizedBox(width: 8),
                           Flexible(
                             child: Text(
-                              '$courseLabel • ${distance.toStringAsFixed(1)}m away (limit: ${limit}m)',
+                              '$courseLabel • ${within ? 'Inside classroom area' : 'Outside classroom area'}',
                               style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,

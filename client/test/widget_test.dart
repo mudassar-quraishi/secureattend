@@ -826,6 +826,10 @@ void main() {
     expect(find.text('77.498700'), findsOneWidget);
     expect(find.text('WITHIN GEOFENCE'), findsOneWidget);
     expect(find.text('OUTSIDE GEOFENCE'), findsOneWidget);
+    expect(find.textContaining('Inside classroom area'), findsOneWidget);
+    expect(find.textContaining('Outside classroom area'), findsOneWidget);
+    expect(find.textContaining('m away'), findsNothing);
+    expect(find.textContaining('limit:'), findsNothing);
 
     await tester.tap(find.text('Fetch Current Location'));
     expect(fetchedCount, equals(1));

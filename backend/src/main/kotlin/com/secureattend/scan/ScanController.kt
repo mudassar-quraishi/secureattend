@@ -55,7 +55,6 @@ data class CheckLocationRequest(
 data class CheckLocationResponse(
     val sessionId: UUID,
     val withinGeofence: Boolean,
-    val distanceMeters: Double,
     val radiusMeters: Int,
     val message: String
 )
@@ -84,6 +83,14 @@ class ScanController(
     private fun currentUserId(): UUID =
         UUID.fromString(SecurityContextHolder.getContext().authentication.principal as String)
 
+    private fun studentSafeLayerDetail(layerName: String, passed: Boolean, detail: String): String {
+        return if (layerName == "GEOFENCE") {
+            if (passed) "Inside classroom geofence" else "Outside classroom geofence"
+        } else {
+            detail
+        }
+    }
+
     @GetMapping("/my-history")
     fun getMyHistory(): List<Map<String, Any>> {
         val studentId = currentUserId()
@@ -105,7 +112,7 @@ class ScanController(
                         "layer" to it.layerName,
                         "passed" to it.passed,
                         "score" to it.score,
-                        "detail" to (it.detail ?: "")
+                        "detail" to studentSafeLayerDetail(it.layerName, it.passed, it.detail ?: "")
                     )
                 }
             )
@@ -213,17 +220,15 @@ class ScanController(
             session.geofenceLat, session.geofenceLon,
             request.latitude, request.longitude
         )
-        val roundedDistance = (distance * 10.0).roundToInt() / 10.0
         val within = distance <= session.geofenceRadiusMeters
         val message = if (within) {
-            "Within geofence (${roundedDistance}m from classroom, limit: ${session.geofenceRadiusMeters}m)"
+            "Within classroom geofence"
         } else {
-            "Outside geofence (${roundedDistance}m from classroom, limit: ${session.geofenceRadiusMeters}m)"
+            "Outside classroom geofence"
         }
         return CheckLocationResponse(
             sessionId = request.sessionId,
             withinGeofence = within,
-            distanceMeters = roundedDistance,
             radiusMeters = session.geofenceRadiusMeters,
             message = message
         )
@@ -366,7 +371,7 @@ class ScanController(
             scanId = scan.id!!,
             sessionId = sessionId,
             finalStatus = fusionResult.finalStatus,
-            layerResults = fusionResult.layerResults.map { it.toResponse() },
+            layerResults = fusionResult.layerResults.map { it.toStudentResponse() },
             submittedAt = scan.submittedAt
         )
     }
@@ -393,11 +398,11 @@ class ScanController(
             .body(photo.imageBytes)
     }
 
-    private fun LayerResult.toResponse() = LayerResultResponse(
+    private fun LayerResult.toStudentResponse() = LayerResultResponse(
         layer = layerName,
         passed = passed,
         score = score,
-        detail = detail
+        detail = studentSafeLayerDetail(layerName, passed, detail)
     )
 }
 

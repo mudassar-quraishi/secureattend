@@ -666,7 +666,6 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
           final marked = live['alreadyMarked'] == true;
           final sessionId = live['sessionId']?.toString() ?? '';
           final geoCheck = _geofenceChecks[sessionId];
-          final radius = (live['geofenceRadiusMeters'] as num?)?.toInt();
           return Container(
             margin: EdgeInsets.only(bottom: compact ? 12 : 16),
             padding: EdgeInsets.all(compact ? 14 : 18),
@@ -693,16 +692,11 @@ class _ScanScreenState extends ConsumerState<ScanScreen> {
                         if (geoCheck != null && geoCheck['error'] == null)
                           ErpStatusPill(
                             text: geoCheck['withinGeofence'] == true
-                                ? 'IN GEOFENCE (${(geoCheck['distanceMeters'] as num?)?.toStringAsFixed(0)}m)'
-                                : 'OUTSIDE (${(geoCheck['distanceMeters'] as num?)?.toStringAsFixed(0)}m/${geoCheck['radiusMeters']}m)',
+                                ? 'IN GEOFENCE'
+                                : 'OUTSIDE GEOFENCE',
                             color: geoCheck['withinGeofence'] == true
                                 ? AppTheme.successColor
                                 : AppTheme.errorColor,
-                          )
-                        else if (radius != null)
-                          ErpStatusPill(
-                            text: 'RADIUS: ${radius}m',
-                            color: AppTheme.kietNavy,
                           ),
                       ],
                     ),
