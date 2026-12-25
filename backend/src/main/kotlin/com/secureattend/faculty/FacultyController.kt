@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.secureattend.common.entity.Course
 import com.secureattend.common.entity.DeviceRegistration
+import com.secureattend.common.entity.FacePhotoType
 import com.secureattend.common.entity.ScanStatus
 import com.secureattend.common.entity.User
 import com.secureattend.common.entity.UserRole
@@ -14,11 +15,13 @@ import com.secureattend.common.repository.CourseEnrollmentRepository
 import com.secureattend.common.repository.CourseRepository
 import com.secureattend.common.repository.DeviceRegistrationRepository
 import com.secureattend.common.repository.FaceEmbeddingRepository
+import com.secureattend.common.repository.FacePhotoRepository
 import com.secureattend.common.repository.ScanRepository
 import com.secureattend.common.repository.SessionRepository
 import com.secureattend.common.repository.UserRepository
 import org.slf4j.LoggerFactory
 import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.*
 import java.time.Instant
 import java.util.UUID
@@ -106,6 +109,7 @@ class FacultyController(
     private val userRepository: UserRepository,
     private val deviceRegistrationRepository: DeviceRegistrationRepository,
     private val faceEmbeddingRepository: FaceEmbeddingRepository,
+    private val facePhotoRepository: FacePhotoRepository,
     private val sessionRepository: SessionRepository,
     private val scanRepository: ScanRepository
 ) {
@@ -315,6 +319,38 @@ class FacultyController(
             "message" to "Bound device removed successfully",
             "studentId" to studentId,
             "deviceId" to targetDevice.id!!
+        )
+    }
+
+    @DeleteMapping("/students/{studentId}/face")
+    @Transactional
+    fun removeAssignedStudentFace(@PathVariable studentId: UUID): Map<String, Any> {
+        if (!userRepository.existsById(studentId)) {
+            throw ResourceNotFoundException("Student", studentId.toString())
+        }
+
+        val scopedCourses = resolveScopedCourses(null)
+        ensureStudentAccess(studentId, scopedCourses)
+
+        val existingEmbedding = faceEmbeddingRepository.findByStudentId(studentId)
+        val existingPhoto = facePhotoRepository.findByPhotoTypeAndReferenceId(FacePhotoType.ENROLLED, studentId)
+        if (existingEmbedding == null && existingPhoto == null) {
+            throw ResourceNotFoundException("Face embedding", studentId.toString())
+        }
+
+        existingEmbedding?.let { faceEmbeddingRepository.delete(it) }
+        facePhotoRepository.deleteByPhotoTypeAndReferenceId(FacePhotoType.ENROLLED, studentId)
+        faceEmbeddingRepository.flush()
+
+        log.info(
+            "Instructor {} removed face embedding and enrolled photo for student {}",
+            currentUserId(),
+            studentId
+        )
+
+        return mapOf(
+            "message" to "Face embedding removed successfully",
+            "studentId" to studentId
         )
     }
 

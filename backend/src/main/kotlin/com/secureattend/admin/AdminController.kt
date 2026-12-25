@@ -1076,6 +1076,24 @@ class AdminController(
         log.info("Admin deactivated active device {} for user {}", activeDevice.id, userId)
     }
 
+    @DeleteMapping("/users/{userId}/face")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    fun resetUserFace(@PathVariable userId: UUID) {
+        if (!userRepository.existsById(userId)) {
+            throw ResourceNotFoundException("User", userId.toString())
+        }
+        val existingEmbedding = faceEmbeddingRepository.findByStudentId(userId)
+        val existingPhoto = facePhotoRepository.findByPhotoTypeAndReferenceId(FacePhotoType.ENROLLED, userId)
+        if (existingEmbedding == null && existingPhoto == null) {
+            throw ResourceNotFoundException("Face embedding", userId.toString())
+        }
+        existingEmbedding?.let { faceEmbeddingRepository.delete(it) }
+        facePhotoRepository.deleteByPhotoTypeAndReferenceId(FacePhotoType.ENROLLED, userId)
+        faceEmbeddingRepository.flush()
+        log.info("Admin removed face embedding and enrolled photo for user {}", userId)
+    }
+
     @PatchMapping("/users/{userId}/password")
     fun resetUserPassword(
         @PathVariable userId: UUID,

@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -17,6 +18,7 @@ class FacultyStudentsView extends StatefulWidget {
   final VoidCallback onRefresh;
   final ValueChanged<Map<String, dynamic>> onInspectStudent;
   final ValueChanged<Map<String, dynamic>> onRemoveDevice;
+  final ValueChanged<Map<String, dynamic>>? onRemoveFace;
   final ValueChanged<Map<String, dynamic>>? onApproveProfileChange;
   final ValueChanged<Map<String, dynamic>>? onRejectProfileChange;
 
@@ -29,6 +31,7 @@ class FacultyStudentsView extends StatefulWidget {
     required this.onRefresh,
     required this.onInspectStudent,
     required this.onRemoveDevice,
+    this.onRemoveFace,
     this.onApproveProfileChange,
     this.onRejectProfileChange,
   });
@@ -316,6 +319,17 @@ class _FacultyStudentsViewState extends State<FacultyStudentsView> {
                                     icon: const Icon(Icons.phonelink_erase_outlined, size: 15),
                                     label: const Text('Unbind', style: TextStyle(fontSize: 11.5)),
                                   ),
+                                if (faceOk && widget.onRemoveFace != null)
+                                  TextButton.icon(
+                                    onPressed: () => widget.onRemoveFace!(s),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: AppTheme.errorColor,
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                      minimumSize: const Size(0, 28),
+                                    ),
+                                    icon: const Icon(Icons.face_retouching_off_rounded, size: 15),
+                                    label: const Text('Remove Face', style: TextStyle(fontSize: 11.5)),
+                                  ),
                               ],
                             ),
                           ],
@@ -329,7 +343,7 @@ class _FacultyStudentsViewState extends State<FacultyStudentsView> {
                 decoration: AppTheme.glassDecoration(radius: 16),
                 clipBehavior: Clip.antiAlias,
                 child: ErpResponsiveDataTable(
-                      minWidth: 840,
+                      minWidth: 880,
                       columnSpacing: 18,
                       horizontalMargin: 20,
                       dataRowMinHeight: 62,
@@ -425,9 +439,26 @@ class _FacultyStudentsViewState extends State<FacultyStudentsView> {
                                   ),
                                 ),
                                 DataCell(
-                                  ErpStatusPill(
-                                    text: faceOk ? 'Enrolled' : 'Missing',
-                                    color: faceOk ? AppTheme.successColor : AppTheme.warningColor,
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      ErpStatusPill(
+                                        text: faceOk ? 'Enrolled' : 'Missing',
+                                        color: faceOk ? AppTheme.successColor : AppTheme.warningColor,
+                                      ),
+                                      if (faceOk && widget.onRemoveFace != null) ...[
+                                        const SizedBox(width: 4),
+                                        IconButton(
+                                          icon: const Icon(
+                                            Icons.face_retouching_off_rounded,
+                                            size: 18,
+                                            color: AppTheme.kietOrange,
+                                          ),
+                                          tooltip: 'Remove Face Embedding',
+                                          onPressed: () => widget.onRemoveFace!(s),
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                 ),
                                 DataCell(
@@ -825,6 +856,7 @@ class _FacultyStudentDetailDialogState extends ConsumerState<FacultyStudentDetai
   Map<String, dynamic>? _detail;
   bool _loading = true;
   bool _unbinding = false;
+  bool _removingFace = false;
   String? _error;
 
   @override
@@ -897,11 +929,66 @@ class _FacultyStudentDetailDialogState extends ConsumerState<FacultyStudentDetai
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to remove binding: $e'), backgroundColor: AppTheme.errorColor),
+          SnackBar(content: Text('Failed to remove binding: ${_extractError(e)}'), backgroundColor: AppTheme.errorColor),
         );
       }
     } finally {
       if (mounted) setState(() => _unbinding = false);
+    }
+  }
+
+  String _extractError(Object e) {
+    if (e is DioException) {
+      final data = e.response?.data;
+      if (data is Map && data['message'] != null && data['message'].toString().trim().isNotEmpty) {
+        return data['message'].toString();
+      }
+    }
+    return e.toString().replaceFirst('Exception: ', '');
+  }
+
+  Future<void> _confirmRemoveFace() async {
+    final fullName = _detail?['fullName'] as String? ?? 'this student';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove Face Embedding'),
+        content: Text(
+          'Remove the stored face embedding and enrolled reference photo for $fullName?\n\nThey will be required to enroll their face again before marking attendance.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorColor),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove Face'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() => _removingFace = true);
+    try {
+      await ref.read(apiClientProvider).removeFacultyStudentFace(widget.studentId);
+      widget.onDeviceChanged();
+      await _loadDetail();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Face embedding removed for $fullName.'),
+            backgroundColor: AppTheme.successColor,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to remove face embedding: ${_extractError(e)}'), backgroundColor: AppTheme.errorColor),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _removingFace = false);
     }
   }
 
@@ -1132,6 +1219,81 @@ class _FacultyStudentDetailDialogState extends ConsumerState<FacultyStudentDetai
                           ),
                         );
                       }),
+
+                    const SizedBox(height: 22),
+
+                    // Face Biometrics & Embedding
+                    const Text(
+                      'FACE BIOMETRICS & EMBEDDING',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.kietNavy, letterSpacing: 0.9),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: AppTheme.glassDecoration(
+                        radius: 12,
+                        borderColor: faceOk ? AppTheme.successColor.withValues(alpha: 0.45) : null,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: (faceOk ? AppTheme.successColor : AppTheme.warningColor).withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                              faceOk ? Icons.face_retouching_natural : Icons.face_retouching_off_rounded,
+                              size: 19,
+                              color: faceOk ? AppTheme.successColor : AppTheme.warningColor,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    const Text(
+                                      'Face Verification Profile',
+                                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                                    ),
+                                    ErpStatusPill(
+                                      text: faceOk ? 'ENROLLED' : 'NOT ENROLLED',
+                                      color: faceOk ? AppTheme.successColor : AppTheme.warningColor,
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  faceOk
+                                      ? 'Stored face embedding and enrolled reference photo are active for attendance verification.'
+                                      : 'No face embedding enrolled. Student will be prompted to enroll during setup.',
+                                  style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (faceOk) ...[
+                            const SizedBox(width: 10),
+                            ElevatedButton.icon(
+                              onPressed: _removingFace ? null : _confirmRemoveFace,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppTheme.errorColor,
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                              ),
+                              icon: const Icon(Icons.face_retouching_off_rounded, size: 15),
+                              label: const Text('Remove Face', style: TextStyle(fontSize: 12)),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
 
                     const SizedBox(height: 22),
 

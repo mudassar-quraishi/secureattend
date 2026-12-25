@@ -6,6 +6,7 @@ import com.secureattend.common.entity.Course
 import com.secureattend.common.entity.CourseEnrollment
 import com.secureattend.common.entity.CourseEnrollmentId
 import com.secureattend.common.entity.DeviceRegistration
+import com.secureattend.common.entity.FaceEmbedding
 import com.secureattend.common.entity.FacePhoto
 import com.secureattend.common.entity.FacePhotoType
 import com.secureattend.common.entity.ReviewDecision
@@ -22,6 +23,7 @@ import com.secureattend.common.repository.AnomalyScanFeatureRepository
 import com.secureattend.common.repository.CourseEnrollmentRepository
 import com.secureattend.common.repository.CourseRepository
 import com.secureattend.common.repository.DeviceRegistrationRepository
+import com.secureattend.common.repository.FaceEmbeddingRepository
 import com.secureattend.common.repository.FacePhotoRepository
 import com.secureattend.common.repository.ProfileChangeRequestRepository
 import com.secureattend.common.repository.ReviewQueueRepository
@@ -112,6 +114,9 @@ class ProductionReadinessIntegrationTest {
 
     @Autowired
     private lateinit var facePhotoRepository: FacePhotoRepository
+
+    @Autowired
+    private lateinit var faceEmbeddingRepository: FaceEmbeddingRepository
 
     @Autowired
     private lateinit var qrTokenService: QrTokenService
@@ -1964,5 +1969,137 @@ class ProductionReadinessIntegrationTest {
         }
         assertTrue(courseRepository.findById(deletableCourse.id!!).isEmpty)
         assertTrue(courseEnrollmentRepository.findByIdCourseId(deletableCourse.id!!).isEmpty())
+    }
+
+    @Test
+    fun `assigned faculty and admin can remove student face embedding and enrolled photo`() {
+        val suffix = UUID.randomUUID().toString().take(6)
+        val admin = userRepository.save(
+            User(
+                email = "adm_face_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Face Admin",
+                role = UserRole.ADMIN,
+                status = UserStatus.ACTIVE
+            )
+        )
+        val assignedFaculty = userRepository.save(
+            User(
+                email = "fac_face_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Assigned Face Faculty",
+                role = UserRole.FACULTY,
+                status = UserStatus.ACTIVE,
+                branch = "CSE"
+            )
+        )
+        val otherFaculty = userRepository.save(
+            User(
+                email = "fac_other_face_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Other Faculty",
+                role = UserRole.FACULTY,
+                status = UserStatus.ACTIVE,
+                branch = "CSE"
+            )
+        )
+        val student = userRepository.save(
+            User(
+                email = "stu_face_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Face Student",
+                role = UserRole.STUDENT,
+                status = UserStatus.ACTIVE,
+                branch = "CSE"
+            )
+        )
+        val course = courseRepository.save(
+            Course(
+                code = "FACE-${suffix.uppercase()}",
+                name = "Biometrics Course",
+                branch = "CSE",
+                facultyId = assignedFaculty.id,
+                createdBy = admin.id!!
+            )
+        )
+        courseEnrollmentRepository.save(
+            CourseEnrollment(id = CourseEnrollmentId(studentId = student.id!!, courseId = course.id!!))
+        )
+
+        val fakeEmbedding = ByteArray(512 * 4) { 1 }
+        val fakePhoto = byteArrayOf(1, 2, 3, 4)
+
+        faceEmbeddingRepository.save(FaceEmbedding(studentId = student.id!!, embedding = fakeEmbedding))
+        facePhotoRepository.save(
+            FacePhoto(
+                photoType = FacePhotoType.ENROLLED,
+                referenceId = student.id!!,
+                contentType = "image/jpeg",
+                imageBytes = fakePhoto
+            )
+        )
+
+        val adminToken = jwtService.generateAccessToken(admin.id!!, admin.email, admin.role)
+        val assignedFacultyToken = jwtService.generateAccessToken(assignedFaculty.id!!, assignedFaculty.email, assignedFaculty.role)
+        val otherFacultyToken = jwtService.generateAccessToken(otherFaculty.id!!, otherFaculty.email, otherFaculty.role)
+        val studentToken = jwtService.generateAccessToken(student.id!!, student.email, student.role)
+
+        // Student and unassigned faculty are blocked
+        mockMvc.delete("/api/admin/users/${student.id}/face") {
+            header("Authorization", "Bearer $studentToken")
+        }.andExpect { status { isForbidden() } }
+
+        mockMvc.delete("/api/faculty/students/${student.id}/face") {
+            header("Authorization", "Bearer $studentToken")
+        }.andExpect { status { isForbidden() } }
+
+        mockMvc.delete("/api/faculty/students/${student.id}/face") {
+            header("Authorization", "Bearer $otherFacultyToken")
+        }.andExpect { status { isForbidden() } }
+
+        // Assigned faculty removes face embedding and enrolled reference photo
+        mockMvc.delete("/api/faculty/students/${student.id}/face") {
+            header("Authorization", "Bearer $assignedFacultyToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.studentId") { value(student.id.toString()) }
+        }
+        assertEquals(null, faceEmbeddingRepository.findByStudentId(student.id!!))
+        assertEquals(null, facePhotoRepository.findByPhotoTypeAndReferenceId(FacePhotoType.ENROLLED, student.id!!))
+
+        // Repeat removal returns 404
+        mockMvc.delete("/api/faculty/students/${student.id}/face") {
+            header("Authorization", "Bearer $assignedFacultyToken")
+        }.andExpect { status { isNotFound() } }
+
+        // Student enrollment status now reports faceEnrolled=false
+        mockMvc.get("/api/enrollment/status") {
+            header("Authorization", "Bearer $studentToken")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.faceEnrolled") { value(false) }
+            jsonPath("$.enrollmentComplete") { value(false) }
+        }
+
+        // Re-enroll face data and verify Admin endpoint also removes it cleanly
+        faceEmbeddingRepository.save(FaceEmbedding(studentId = student.id!!, embedding = fakeEmbedding))
+        facePhotoRepository.save(
+            FacePhoto(
+                photoType = FacePhotoType.ENROLLED,
+                referenceId = student.id!!,
+                contentType = "image/jpeg",
+                imageBytes = fakePhoto
+            )
+        )
+
+        mockMvc.delete("/api/admin/users/${student.id}/face") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect { status { isNoContent() } }
+        assertEquals(null, faceEmbeddingRepository.findByStudentId(student.id!!))
+        assertEquals(null, facePhotoRepository.findByPhotoTypeAndReferenceId(FacePhotoType.ENROLLED, student.id!!))
+
+        mockMvc.delete("/api/admin/users/${student.id}/face") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect { status { isNotFound() } }
     }
 }

@@ -1076,6 +1076,7 @@ class AdminDirectoryView extends StatelessWidget {
   final ValueChanged<Map<String, dynamic>>? onInspectStudent;
   final ValueChanged<Map<String, dynamic>> onResetPassword;
   final ValueChanged<Map<String, dynamic>> onResetDevice;
+  final ValueChanged<Map<String, dynamic>>? onResetFace;
   final ValueChanged<Map<String, dynamic>> onToggleStatus;
   final ValueChanged<Map<String, dynamic>> onDelete;
 
@@ -1106,6 +1107,7 @@ class AdminDirectoryView extends StatelessWidget {
     this.onInspectStudent,
     required this.onResetPassword,
     required this.onResetDevice,
+    this.onResetFace,
     required this.onToggleStatus,
     required this.onDelete,
   });
@@ -1330,6 +1332,7 @@ class AdminDirectoryView extends StatelessWidget {
                                     }
                                     if (action == 'reset_pw') onResetPassword(u);
                                     if (action == 'reset_dev') onResetDevice(u);
+                                    if (action == 'reset_face' && onResetFace != null) onResetFace!(u);
                                     if (action == 'toggle') onToggleStatus(u);
                                     if (action == 'delete') onDelete(u);
                                   },
@@ -1340,6 +1343,8 @@ class AdminDirectoryView extends StatelessWidget {
                                       const PopupMenuItem(value: 'view_details', child: Text('View Details', style: TextStyle(fontSize: 13))),
                                     if (_isStudent && deviceOk)
                                       const PopupMenuItem(value: 'reset_dev', child: Text('Unbind Device', style: TextStyle(fontSize: 13))),
+                                    if (_isStudent && faceOk && onResetFace != null)
+                                      const PopupMenuItem(value: 'reset_face', child: Text('Remove Face', style: TextStyle(fontSize: 13))),
                                     const PopupMenuItem(value: 'reset_pw', child: Text('Reset Password', style: TextStyle(fontSize: 13))),
                                     if (!isSelf) ...[
                                       PopupMenuItem(value: 'toggle', child: Text(isActive ? 'Deactivate' : 'Activate', style: const TextStyle(fontSize: 13))),
@@ -1549,6 +1554,7 @@ class AdminDirectoryView extends StatelessWidget {
                                           }
                                           if (action == 'reset_pw') onResetPassword(u);
                                           if (action == 'reset_dev') onResetDevice(u);
+                                          if (action == 'reset_face' && onResetFace != null) onResetFace!(u);
                                           if (action == 'toggle') onToggleStatus(u);
                                           if (action == 'delete') onDelete(u);
                                         },
@@ -1572,6 +1578,17 @@ class AdminDirectoryView extends StatelessWidget {
                                                   Icon(Icons.phonelink_erase_outlined, size: 17, color: AppTheme.kietOrange),
                                                   SizedBox(width: 10),
                                                   Text('Unbind Device', style: TextStyle(fontSize: 13)),
+                                                ],
+                                              ),
+                                            ),
+                                          if (_isStudent && faceOk && onResetFace != null)
+                                            const PopupMenuItem(
+                                              value: 'reset_face',
+                                              child: Row(
+                                                children: [
+                                                  Icon(Icons.face_retouching_off_rounded, size: 17, color: AppTheme.kietOrange),
+                                                  SizedBox(width: 10),
+                                                  Text('Remove Face', style: TextStyle(fontSize: 13)),
                                                 ],
                                               ),
                                             ),

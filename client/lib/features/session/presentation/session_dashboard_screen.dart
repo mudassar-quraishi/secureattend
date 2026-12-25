@@ -242,6 +242,53 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
     }
   }
 
+  Future<void> _removeStudentFace(Map<String, dynamic> student) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove Face Embedding'),
+        content: Text(
+          'Remove the stored face embedding and enrolled reference photo for ${student['fullName']}?\n\nThey will be required to enroll their face again before marking attendance.',
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          ElevatedButton(
+            style:
+                ElevatedButton.styleFrom(backgroundColor: AppTheme.errorColor),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove Face'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await ref
+          .read(apiClientProvider)
+          .removeFacultyStudentFace(student['id'] as String);
+      await _loadStudents();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content:
+                Text('Face embedding removed for ${student['fullName']}.'),
+            backgroundColor: AppTheme.successColor,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text('Failed to remove face embedding: $e'),
+              backgroundColor: AppTheme.errorColor),
+        );
+      }
+    }
+  }
+
   Future<void> _loadReviewQueue() async {
     try {
       final data = await ref.read(apiClientProvider).getReviewQueue();
@@ -387,6 +434,7 @@ class _SessionDashboardScreenState extends ConsumerState<SessionDashboardScreen>
             onDeviceChanged: _loadStudents,
           ),
           onRemoveDevice: _removeStudentDevice,
+          onRemoveFace: _removeStudentFace,
           onApproveProfileChange: _approveStudentProfileChange,
           onRejectProfileChange: _rejectStudentProfileChange,
         );

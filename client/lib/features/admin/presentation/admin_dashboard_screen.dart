@@ -270,6 +270,50 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     }
   }
 
+  Future<void> _resetUserFace(Map<String, dynamic> user) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove Face Embedding'),
+        content: Text(
+          'Remove the stored face embedding and enrolled reference photo for ${user['fullName']}?\n\nThey will be required to enroll their face again before marking attendance.',
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          ElevatedButton(
+            style:
+                ElevatedButton.styleFrom(backgroundColor: AppTheme.errorColor),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove Face'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await ref.read(apiClientProvider).resetUserFace(user['id'] as String);
+      await _loadUsers();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Face embedding removed for ${user['fullName']}.'),
+            backgroundColor: AppTheme.successColor,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(friendlyAdminErrorMessage(e)),
+              backgroundColor: AppTheme.errorColor),
+        );
+      }
+    }
+  }
+
   Future<void> _resetUserPassword(Map<String, dynamic> user) async {
     final ctrl = TextEditingController();
     final formKey = GlobalKey<FormState>();
@@ -842,6 +886,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
           ),
           onResetPassword: _resetUserPassword,
           onResetDevice: _resetUserDevice,
+          onResetFace: _resetUserFace,
           onToggleStatus: _toggleUserStatus,
           onDelete: _confirmDeleteUser,
         );

@@ -584,6 +584,10 @@ class ApiClient {
     await _dio.delete('/admin/users/$userId/device');
   }
 
+  Future<void> resetUserFace(String userId) async {
+    await _dio.delete('/admin/users/$userId/face');
+  }
+
   Future<void> resetUserPassword(String userId, String newPassword) async {
     await _dio.patch('/admin/users/$userId/password', data: {
       'newPassword': newPassword,
@@ -721,6 +725,10 @@ class ApiClient {
     final params = <String, dynamic>{};
     if (deviceId != null && deviceId.isNotEmpty) params['deviceId'] = deviceId;
     await _dio.delete('/faculty/students/$studentId/device', queryParameters: params);
+  }
+
+  Future<void> removeFacultyStudentFace(String studentId) async {
+    await _dio.delete('/faculty/students/$studentId/face');
   }
 
   // ---- Profile & Profile Change Approvals ----
