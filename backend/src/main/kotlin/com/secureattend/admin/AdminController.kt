@@ -20,6 +20,7 @@ import com.secureattend.common.repository.FaceEmbeddingRepository
 import com.secureattend.common.repository.FacePhotoRepository
 import com.secureattend.common.repository.ProfileChangeRequestRepository
 import com.secureattend.common.repository.ReviewQueueRepository
+import com.secureattend.common.repository.ScanLayerResultRepository
 import com.secureattend.common.repository.ScanRepository
 import com.secureattend.common.repository.SessionRepository
 import com.secureattend.common.repository.UserRepository
@@ -277,6 +278,7 @@ class AdminController(
     private val deviceRegistrationRepository: DeviceRegistrationRepository,
     private val sessionRepository: SessionRepository,
     private val scanRepository: ScanRepository,
+    private val scanLayerResultRepository: ScanLayerResultRepository,
     private val reviewQueueRepository: ReviewQueueRepository,
     private val profileChangeRequestRepository: ProfileChangeRequestRepository,
     private val excelImportExportService: ExcelImportExportService,
@@ -933,6 +935,20 @@ class AdminController(
         val user = userRepository.findById(userId)
             .orElseThrow { ResourceNotFoundException("User", userId.toString()) }
 
+        // Fail cleanly before removing child rows when non-nullable ownership records exist
+        if (sessionRepository.existsByFacultyId(userId)) {
+            throw com.secureattend.common.exception.ValidationException(
+                "userId",
+                "Cannot delete user who owns lecture sessions. Consider deactivating the account instead."
+            )
+        }
+        if (courseRepository.existsByCreatedBy(userId)) {
+            throw com.secureattend.common.exception.ValidationException(
+                "userId",
+                "Cannot delete user who created courses. Consider deactivating the account instead."
+            )
+        }
+
         try {
             // Remove all device registrations for user
             deviceRegistrationRepository.findAllByStudentId(userId).forEach {
@@ -950,19 +966,37 @@ class AdminController(
                 }
                 profileChangeRequestRepository.delete(req)
             }
+            // Preserve review history for other students if this user acted as reviewer
+            reviewQueueRepository.findByReviewedBy(userId).forEach { entry ->
+                entry.reviewedBy = null
+                reviewQueueRepository.save(entry)
+            }
+            // Remove anomaly features, scan artifacts, and scan history referencing this user
             anomalyScanFeatureRepository.deleteByStudentId(userId)
+            val userScans = scanRepository.findByStudentId(userId)
+            userScans.forEach { scan ->
+                val scanId = scan.id ?: return@forEach
+                facePhotoRepository.deleteByPhotoTypeAndReferenceId(FacePhotoType.SCAN, scanId)
+                reviewQueueRepository.findByScanId(scanId)?.let { reviewQueueRepository.delete(it) }
+                scanLayerResultRepository.findByScanId(scanId).forEach { scanLayerResultRepository.delete(it) }
+            }
+            scanRepository.flush()
+            if (userScans.isNotEmpty()) {
+                scanRepository.deleteAll(userScans)
+                scanRepository.flush()
+            }
             // Remove course enrollments
             courseEnrollmentRepository.findByIdStudentId(userId).forEach {
                 courseEnrollmentRepository.delete(it)
             }
-            // If faculty, unassign courses
-            if (user.role == UserRole.FACULTY) {
-                val assignedCourses = courseRepository.findAll().filter { it.facultyId == userId }
-                assignedCourses.forEach { course ->
-                    courseRepository.save(course.copy(facultyId = null, updatedAt = Instant.now()))
-                }
+            // Unassign any courses where this user is listed as faculty
+            val assignedCourses = courseRepository.findAll().filter { it.facultyId == userId }
+            assignedCourses.forEach { course ->
+                courseRepository.save(course.copy(facultyId = null, updatedAt = Instant.now()))
             }
+            userRepository.flush()
             userRepository.deleteById(userId)
+            userRepository.flush()
             log.info("Admin permanently deleted user: {} ({})", user.email, userId)
         } catch (e: Exception) {
             log.error("Failed to delete user $userId", e)

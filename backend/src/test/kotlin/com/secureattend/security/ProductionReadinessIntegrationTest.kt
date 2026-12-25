@@ -1,21 +1,31 @@
 package com.secureattend.security
 
 import com.secureattend.auth.JwtService
+import com.secureattend.common.entity.AnomalyScanFeature
 import com.secureattend.common.entity.Course
 import com.secureattend.common.entity.CourseEnrollment
 import com.secureattend.common.entity.CourseEnrollmentId
 import com.secureattend.common.entity.DeviceRegistration
+import com.secureattend.common.entity.FacePhoto
+import com.secureattend.common.entity.FacePhotoType
+import com.secureattend.common.entity.ReviewDecision
+import com.secureattend.common.entity.ReviewQueueEntry
 import com.secureattend.common.entity.Scan
+import com.secureattend.common.entity.ScanLayerResult
 import com.secureattend.common.entity.ScanStatus
 import com.secureattend.common.entity.Session
 import com.secureattend.common.entity.SessionStatus
 import com.secureattend.common.entity.User
 import com.secureattend.common.entity.UserRole
 import com.secureattend.common.entity.UserStatus
+import com.secureattend.common.repository.AnomalyScanFeatureRepository
 import com.secureattend.common.repository.CourseEnrollmentRepository
 import com.secureattend.common.repository.CourseRepository
 import com.secureattend.common.repository.DeviceRegistrationRepository
+import com.secureattend.common.repository.FacePhotoRepository
 import com.secureattend.common.repository.ProfileChangeRequestRepository
+import com.secureattend.common.repository.ReviewQueueRepository
+import com.secureattend.common.repository.ScanLayerResultRepository
 import com.secureattend.common.repository.ScanRepository
 import com.secureattend.common.repository.SessionRepository
 import com.secureattend.common.repository.UserRepository
@@ -90,6 +100,18 @@ class ProductionReadinessIntegrationTest {
 
     @Autowired
     private lateinit var scanRepository: ScanRepository
+
+    @Autowired
+    private lateinit var scanLayerResultRepository: ScanLayerResultRepository
+
+    @Autowired
+    private lateinit var reviewQueueRepository: ReviewQueueRepository
+
+    @Autowired
+    private lateinit var anomalyScanFeatureRepository: AnomalyScanFeatureRepository
+
+    @Autowired
+    private lateinit var facePhotoRepository: FacePhotoRepository
 
     @Autowired
     private lateinit var qrTokenService: QrTokenService
@@ -1428,5 +1450,197 @@ class ProductionReadinessIntegrationTest {
         } finally {
             qrTokenService.stopRotation(session.id!!)
         }
+    }
+
+    @Test
+    fun `admin delete user cleans student scan history and fails cleanly with 400 for owners`() {
+        val suffix = UUID.randomUUID().toString().take(6)
+        val admin = userRepository.save(
+            User(
+                email = "adm_del_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Delete Test Admin",
+                role = UserRole.ADMIN,
+                status = UserStatus.ACTIVE
+            )
+        )
+        val creatorAdmin = userRepository.save(
+            User(
+                email = "adm_creator_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Course Creator Admin",
+                role = UserRole.ADMIN,
+                status = UserStatus.ACTIVE
+            )
+        )
+        val sessionOwnerFaculty = userRepository.save(
+            User(
+                email = "fac_owner_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Session Owner Faculty",
+                role = UserRole.FACULTY,
+                status = UserStatus.ACTIVE,
+                branch = "CSE"
+            )
+        )
+        val reviewerFaculty = userRepository.save(
+            User(
+                email = "fac_rev_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Reviewer Faculty",
+                role = UserRole.FACULTY,
+                status = UserStatus.ACTIVE,
+                branch = "CSE"
+            )
+        )
+        val studentToDelete = userRepository.save(
+            User(
+                email = "stu_del_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Student With Scans",
+                role = UserRole.STUDENT,
+                status = UserStatus.DEACTIVATED,
+                branch = "CSE"
+            )
+        )
+        val otherStudent = userRepository.save(
+            User(
+                email = "stu_keep_$suffix@kiet.edu",
+                passwordHash = passwordEncoder.encode("StrongPass123!"),
+                fullName = "Remaining Student",
+                role = UserRole.STUDENT,
+                status = UserStatus.ACTIVE,
+                branch = "CSE"
+            )
+        )
+        val course = courseRepository.save(
+            Course(
+                code = "DEL-${suffix.uppercase()}",
+                name = "Delete User Test Course",
+                branch = "CSE",
+                facultyId = reviewerFaculty.id,
+                createdBy = creatorAdmin.id!!
+            )
+        )
+        courseEnrollmentRepository.save(
+            CourseEnrollment(id = CourseEnrollmentId(studentId = studentToDelete.id!!, courseId = course.id!!))
+        )
+        val session = sessionRepository.save(
+            Session(
+                courseId = course.id!!,
+                facultyId = sessionOwnerFaculty.id!!,
+                geofenceLat = 28.7520,
+                geofenceLon = 77.4987,
+                geofenceRadiusMeters = 50,
+                qrRotationSeconds = 10,
+                status = SessionStatus.CLOSED
+            )
+        )
+        val deletedStudentScan = scanRepository.save(
+            Scan(
+                sessionId = session.id!!,
+                studentId = studentToDelete.id!!,
+                finalStatus = ScanStatus.FLAGGED,
+                deviceFingerprint = "fp-del-$suffix",
+                locationLat = 28.7520,
+                locationLon = 77.4987
+            )
+        )
+        scanLayerResultRepository.save(
+            ScanLayerResult(
+                scanId = deletedStudentScan.id!!,
+                layerName = "FACE_VERIFICATION",
+                passed = false,
+                score = 0.25,
+                detail = "Flagged test scan"
+            )
+        )
+        reviewQueueRepository.save(
+            ReviewQueueEntry(
+                scanId = deletedStudentScan.id!!,
+                flaggedReason = "Test review entry",
+                reviewedBy = reviewerFaculty.id,
+                reviewDecision = ReviewDecision.REJECTED
+            )
+        )
+        anomalyScanFeatureRepository.save(
+            AnomalyScanFeature(
+                scanId = deletedStudentScan.id!!,
+                studentId = studentToDelete.id!!,
+                timeOfDay = 10.5,
+                dayOfWeek = 1,
+                locationLat = 28.7520,
+                locationLon = 77.4987,
+                faceSimilarity = 0.25,
+                anomalyScore = 0.8
+            )
+        )
+        facePhotoRepository.save(
+            FacePhoto(
+                photoType = FacePhotoType.SCAN,
+                referenceId = deletedStudentScan.id!!,
+                contentType = "image/jpeg",
+                imageBytes = byteArrayOf(1, 2, 3)
+            )
+        )
+
+        val otherStudentScan = scanRepository.save(
+            Scan(
+                sessionId = session.id!!,
+                studentId = otherStudent.id!!,
+                finalStatus = ScanStatus.FLAGGED,
+                deviceFingerprint = "fp-keep-$suffix",
+                locationLat = 28.7520,
+                locationLon = 77.4987
+            )
+        )
+        val keptReview = reviewQueueRepository.save(
+            ReviewQueueEntry(
+                scanId = otherStudentScan.id!!,
+                flaggedReason = "Reviewed by faculty who will be deleted",
+                reviewedBy = reviewerFaculty.id,
+                reviewDecision = ReviewDecision.APPROVED
+            )
+        )
+
+        val adminToken = jwtService.generateAccessToken(admin.id!!, admin.email, admin.role)
+
+        // Deleting a student with scans, layer results, review queue, anomaly features, and scan photos returns 204
+        mockMvc.delete("/api/admin/users/${studentToDelete.id}") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isNoContent() }
+        }
+        assertTrue(userRepository.findById(studentToDelete.id!!).isEmpty)
+        assertTrue(scanRepository.findByStudentId(studentToDelete.id!!).isEmpty())
+        assertTrue(scanLayerResultRepository.findByScanId(deletedStudentScan.id!!).isEmpty())
+        assertEquals(null, reviewQueueRepository.findByScanId(deletedStudentScan.id!!))
+        assertEquals(null, facePhotoRepository.findByPhotoTypeAndReferenceId(FacePhotoType.SCAN, deletedStudentScan.id!!))
+
+        // Deleting a reviewer faculty clears reviewedBy on surviving review entries and unassigns courses
+        mockMvc.delete("/api/admin/users/${reviewerFaculty.id}") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isNoContent() }
+        }
+        assertTrue(userRepository.findById(reviewerFaculty.id!!).isEmpty)
+        assertEquals(null, reviewQueueRepository.findById(keptReview.id!!).orElseThrow().reviewedBy)
+        assertEquals(null, courseRepository.findById(course.id!!).orElseThrow().facultyId)
+
+        // Deleting a faculty who owns lecture sessions returns 400 (not 500) and keeps account intact
+        mockMvc.delete("/api/admin/users/${sessionOwnerFaculty.id}") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isBadRequest() }
+        }
+        assertTrue(userRepository.existsById(sessionOwnerFaculty.id!!))
+
+        // Deleting an admin who created courses returns 400 (not 500) and keeps account intact
+        mockMvc.delete("/api/admin/users/${creatorAdmin.id}") {
+            header("Authorization", "Bearer $adminToken")
+        }.andExpect {
+            status { isBadRequest() }
+        }
+        assertTrue(userRepository.existsById(creatorAdmin.id!!))
     }
 }

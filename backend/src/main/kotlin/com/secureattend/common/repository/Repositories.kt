@@ -37,6 +37,7 @@ interface CourseRepository : JpaRepository<Course, UUID>, JpaSpecificationExecut
     fun existsByCode(code: String): Boolean
     fun countByIsActiveTrue(): Long
     fun findByFacultyIdAndIsActiveTrue(facultyId: UUID): List<Course>
+    fun existsByCreatedBy(createdBy: UUID): Boolean
 
     @Query("SELECT c FROM Course c WHERE LOWER(c.code) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(c.name) LIKE LOWER(CONCAT('%', :search, '%'))")
     fun search(@Param("search") search: String, pageable: Pageable): Page<Course>
@@ -99,6 +100,7 @@ interface AnomalyScanFeatureRepository : JpaRepository<AnomalyScanFeature, UUID>
 interface SessionRepository : JpaRepository<Session, UUID> {
     fun findByStatus(status: SessionStatus): List<Session>
     fun countByStatus(status: SessionStatus): Long
+    fun existsByFacultyId(facultyId: UUID): Boolean
     fun findByCourseIdAndStatus(courseId: UUID, status: SessionStatus): Session?
     fun findByCourseIdOrderByStartedAtAsc(courseId: UUID): List<Session>
     fun findByCourseIdIn(courseIds: Collection<UUID>): List<Session>
@@ -144,6 +146,7 @@ interface ScanLayerResultRepository : JpaRepository<ScanLayerResult, UUID> {
 @Repository
 interface ReviewQueueRepository : JpaRepository<ReviewQueueEntry, UUID> {
     fun findByScanId(scanId: UUID): ReviewQueueEntry?
+    fun findByReviewedBy(reviewedBy: UUID): List<ReviewQueueEntry>
     fun countByReviewDecisionIsNull(): Long
 
     @Query("SELECT r FROM ReviewQueueEntry r WHERE r.reviewDecision IS NULL ORDER BY r.flaggedAt DESC")
